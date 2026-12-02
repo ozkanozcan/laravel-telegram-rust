@@ -1,5 +1,7 @@
 # laravel-telegram
 
+> Part of **OzSuite**, open-source packages for Laravel Rust by Özkan Özcan. See [all OzSuite packages](#ozsuite-packages).
+
 Telegram Bot notifications for [Laravel Rust](https://laravel.com/rust), with a standalone Bot API client you can use
 without the framework. It is the Rust port of the PHP package
 [`ozkanozcan/laravel-telegram`](https://github.com/ozkanozcan/laravel-telegram).
@@ -178,6 +180,26 @@ cargo test --no-default-features
 
 Tests use a local mock server and never call Telegram. In your application, use `notification::fake()` and
 `sent.message::<Telegram>()` to assert on notifications.
+
+## OzSuite packages
+
+OzSuite is a family of open-source packages for Laravel Rust, maintained by Özkan Özcan.
+
+| Crate | What it does |
+|---|---|
+| **laravel-telegram** | Telegram Bot notification channel |
+| [laravel-whatsapp](https://crates.io/crates/laravel-whatsapp) | WhatsApp Business Cloud API notification channel |
+| [laravel-twilio](https://crates.io/crates/laravel-twilio) | Twilio SMS, MMS, WhatsApp and voice notifications |
+| [laravel-netgsm](https://crates.io/crates/laravel-netgsm) | NetGSM SMS notifications (Turkey) |
+| [laravel-iletimerkezi](https://crates.io/crates/laravel-iletimerkezi) | İleti Merkezi SMS notifications (Turkey) |
+| [laravel-qrcode](https://crates.io/crates/laravel-qrcode) | QR codes as SVG or PNG |
+| [laravel-barcode](https://crates.io/crates/laravel-barcode) | 1D barcodes: Code 128, EAN, UPC and more |
+| [laravel-sqids](https://crates.io/crates/laravel-sqids) | Short, unique ids with Sqids |
+| [laravel-hashids](https://crates.io/crates/laravel-hashids) | Hashids, compatible with PHP vinkla/hashids |
+| [laravel-captcha](https://crates.io/crates/laravel-captcha) | reCAPTCHA, Cloudflare Turnstile and hCaptcha |
+| [laravel-geoip](https://crates.io/crates/laravel-geoip) | IP geolocation with MaxMind, ipinfo and ip-api |
+| [laravel-breadcrumbs](https://crates.io/crates/laravel-breadcrumbs) | Breadcrumbs with HTML and JSON-LD output |
+| [laravel-slug](https://crates.io/crates/laravel-slug) | URL slugs for models, Turkish-aware |
 
 ## License
 

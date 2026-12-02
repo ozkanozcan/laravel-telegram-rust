@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/) (0.x releases may change the API between minor versions).
 
+## [0.1.1] - 2026-12-02
+
+### Changed
+
+- Package is now part of the OzSuite family: description, keywords and README updated. No code changes.
+
 ## [0.1.0] - 2026-12-02
 
 First release, a Rust port of the PHP package `ozkanozcan/laravel-telegram`.

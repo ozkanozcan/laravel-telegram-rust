@@ -1,14 +1,14 @@
 [package]
 name = "laravel-telegram"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 authors = ["Özkan Özcan"]
-description = "Telegram Bot notification channel for Laravel Rust, with a framework-independent Bot API client"
+description = "OzSuite: Telegram Bot notification channel for Laravel Rust, with a framework-independent Bot API client"
 repository = "https://github.com/ozkanozcan/laravel-telegram-rust"
 readme = "README.md"
-keywords = ["laravel", "telegram", "bot", "notifications", "laravel-rust"]
+keywords = ["laravel", "telegram", "bot", "notifications", "ozsuite"]
 categories = ["web-programming", "api-bindings"]
 include = ["src/**", "examples/**", "tests/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
 
