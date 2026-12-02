@@ -178,7 +178,8 @@ cargo test
 cargo test --no-default-features
 ```
 
-Tests use a local mock server and never call Telegram. In your application, use `notification::fake()` and
+Tests use a local mock server and never call Telegram. The PHP and Rust versions share `fixtures/telegram.json`
+(request URLs, payloads, error and retry behavior, chat id resolution, message serialization), run by `tests/fixtures.rs`. In your application, use `notification::fake()` and
 `sent.message::<Telegram>()` to assert on notifications.
 
 ## OzSuite packages

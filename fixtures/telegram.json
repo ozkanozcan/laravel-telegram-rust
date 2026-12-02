@@ -1,0 +1,1881 @@
+{
+  "version": 1,
+  "description": "Shared by laravel-telegram (Rust) and ozkanozcan/laravel-telegram (PHP). Deterministic, offline behavior of the Bot API client and message builder. Dummy token only. Chat ids are compared as strings where a case says so; numeric JSON ids stay numbers in request bodies.",
+  "token": "123456:AAEhBP0av28",
+  "request_urls": [
+    {
+      "id": "default_unset",
+      "api_url": null,
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "default_empty_string",
+      "api_url": "",
+      "token": "123456:AAEhBP0av28",
+      "method": "getMe",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/getMe"
+    },
+    {
+      "id": "default_whitespace",
+      "api_url": "  ",
+      "token": "123456:AAEhBP0av28",
+      "method": "getMe",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/getMe"
+    },
+    {
+      "id": "root",
+      "api_url": "https://api.telegram.org",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "root_trailing_slash",
+      "api_url": "https://api.telegram.org/",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendPhoto",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendPhoto"
+    },
+    {
+      "id": "root_many_trailing_slashes",
+      "api_url": "https://api.telegram.org///",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendPhoto",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendPhoto"
+    },
+    {
+      "id": "legacy_bot_suffix",
+      "api_url": "https://api.telegram.org/bot",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "legacy_bot_suffix_trailing_slash",
+      "api_url": "https://api.telegram.org/bot/",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendDocument",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/sendDocument"
+    },
+    {
+      "id": "custom_server",
+      "api_url": "http://localhost:8081",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "http://localhost:8081/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "custom_server_legacy_bot",
+      "api_url": "http://localhost:8081/bot",
+      "token": "123456:AAEhBP0av28",
+      "method": "getMe",
+      "expected_url": "http://localhost:8081/bot123456:AAEhBP0av28/getMe"
+    },
+    {
+      "id": "custom_server_path_prefix",
+      "api_url": "https://proxy.example.com/telegram",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "https://proxy.example.com/telegram/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "custom_server_path_prefix_legacy_bot",
+      "api_url": "https://proxy.example.com/telegram/bot/",
+      "token": "123456:AAEhBP0av28",
+      "method": "sendMessage",
+      "expected_url": "https://proxy.example.com/telegram/bot123456:AAEhBP0av28/sendMessage"
+    },
+    {
+      "id": "host_ending_in_bot_is_not_a_suffix",
+      "api_url": "https://mybot",
+      "token": "123456:AAEhBP0av28",
+      "method": "getMe",
+      "expected_url": "https://mybot/bot123456:AAEhBP0av28/getMe"
+    },
+    {
+      "id": "raw_method",
+      "api_url": "https://api.telegram.org",
+      "token": "123456:AAEhBP0av28",
+      "method": "setWebhook",
+      "expected_url": "https://api.telegram.org/bot123456:AAEhBP0av28/setWebhook"
+    }
+  ],
+  "message_serialization": [
+    {
+      "id": "empty_message",
+      "ops": [],
+      "expected_payload": {
+        "text": ""
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "text_only",
+      "ops": [
+        {
+          "op": "text",
+          "value": "Hello"
+        }
+      ],
+      "expected_payload": {
+        "text": "Hello"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "create_then_content_alias",
+      "ops": [
+        {
+          "op": "text",
+          "value": "a"
+        },
+        {
+          "op": "content",
+          "value": "b"
+        }
+      ],
+      "expected_payload": {
+        "text": "b"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "html",
+      "ops": [
+        {
+          "op": "text",
+          "value": "<b>x</b>"
+        },
+        {
+          "op": "html"
+        }
+      ],
+      "expected_payload": {
+        "text": "<b>x</b>",
+        "parse_mode": "HTML"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "markdown",
+      "ops": [
+        {
+          "op": "text",
+          "value": "*x*"
+        },
+        {
+          "op": "markdown"
+        }
+      ],
+      "expected_payload": {
+        "text": "*x*",
+        "parse_mode": "Markdown"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "markdown_v2",
+      "ops": [
+        {
+          "op": "text",
+          "value": "*x*"
+        },
+        {
+          "op": "markdown_v2"
+        }
+      ],
+      "expected_payload": {
+        "text": "*x*",
+        "parse_mode": "MarkdownV2"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "parse_mode_last_wins",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "html"
+        },
+        {
+          "op": "markdown_v2"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "parse_mode": "MarkdownV2"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "parse_mode_value",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "parse_mode",
+          "value": "Markdown"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "parse_mode": "Markdown"
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "preview_disabled",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "disable_preview",
+          "value": true
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_web_page_preview": true
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "preview_explicit_false",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "disable_preview",
+          "value": false
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_web_page_preview": false
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "preview_default_arg_is_true",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "disable_preview"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_web_page_preview": true
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "silent",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "silent",
+          "value": true
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_notification": true
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "silent_explicit_false",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "silent",
+          "value": false
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_notification": false
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "silent_default_arg_is_true",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "silent"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "disable_notification": true
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "chat_override_not_in_payload",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "to",
+          "value": -100123
+        }
+      ],
+      "expected_payload": {
+        "text": "x"
+      },
+      "expected_chat_id": -100123
+    },
+    {
+      "id": "chat_override_username",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "to",
+          "value": "@channel"
+        }
+      ],
+      "expected_payload": {
+        "text": "x"
+      },
+      "expected_chat_id": "@channel"
+    },
+    {
+      "id": "url_button",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "button",
+          "text": "Visit",
+          "url": "https://example.com"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              {
+                "text": "Visit",
+                "url": "https://example.com"
+              }
+            ]
+          ]
+        }
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "callback_button",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "callback_button",
+          "text": "Yes",
+          "data": "y"
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              {
+                "text": "Yes",
+                "callback_data": "y"
+              }
+            ]
+          ]
+        }
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "button_rows",
+      "ops": [
+        {
+          "op": "text",
+          "value": "x"
+        },
+        {
+          "op": "button",
+          "text": "A",
+          "url": "https://a.test"
+        },
+        {
+          "op": "callback_button",
+          "text": "B",
+          "data": "b"
+        },
+        {
+          "op": "button_row",
+          "buttons": [
+            {
+              "text": "C",
+              "url": "https://c.test"
+            },
+            {
+              "text": "D",
+              "callback_data": "d"
+            }
+          ]
+        }
+      ],
+      "expected_payload": {
+        "text": "x",
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              {
+                "text": "A",
+                "url": "https://a.test"
+              }
+            ],
+            [
+              {
+                "text": "B",
+                "callback_data": "b"
+              }
+            ],
+            [
+              {
+                "text": "C",
+                "url": "https://c.test"
+              },
+              {
+                "text": "D",
+                "callback_data": "d"
+              }
+            ]
+          ]
+        }
+      },
+      "expected_chat_id": null
+    },
+    {
+      "id": "everything",
+      "ops": [
+        {
+          "op": "text",
+          "value": "<b>Hi</b>"
+        },
+        {
+          "op": "html"
+        },
+        {
+          "op": "disable_preview",
+          "value": true
+        },
+        {
+          "op": "silent",
+          "value": false
+        },
+        {
+          "op": "to",
+          "value": "@c"
+        },
+        {
+          "op": "button",
+          "text": "Go",
+          "url": "https://example.com"
+        }
+      ],
+      "expected_payload": {
+        "text": "<b>Hi</b>",
+        "parse_mode": "HTML",
+        "disable_web_page_preview": true,
+        "disable_notification": false,
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              {
+                "text": "Go",
+                "url": "https://example.com"
+              }
+            ]
+          ]
+        }
+      },
+      "expected_chat_id": "@c"
+    },
+    {
+      "id": "unicode_text",
+      "ops": [
+        {
+          "op": "text",
+          "value": "Merhaba Dünya ğüşı çö 🚀"
+        }
+      ],
+      "expected_payload": {
+        "text": "Merhaba Dünya ğüşı çö 🚀"
+      },
+      "expected_chat_id": null
+    }
+  ],
+  "send_message": [
+    {
+      "id": "plain_string_no_defaults",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 123,
+      "message": "Hello",
+      "expected_body": {
+        "chat_id": 123,
+        "text": "Hello"
+      }
+    },
+    {
+      "id": "plain_string_config_parse_mode",
+      "config": {
+        "parse_mode": "HTML",
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 123,
+      "message": "Hello",
+      "expected_body": {
+        "chat_id": 123,
+        "text": "Hello",
+        "parse_mode": "HTML"
+      }
+    },
+    {
+      "id": "plain_string_config_markdown_v2",
+      "config": {
+        "parse_mode": "MarkdownV2",
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 123,
+      "message": "Hello",
+      "expected_body": {
+        "chat_id": 123,
+        "text": "Hello",
+        "parse_mode": "MarkdownV2"
+      }
+    },
+    {
+      "id": "username_chat_id_stays_string",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": "@channel",
+      "message": "Hello",
+      "expected_body": {
+        "chat_id": "@channel",
+        "text": "Hello"
+      }
+    },
+    {
+      "id": "negative_chat_id",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": -1001234567890,
+      "message": "Hello",
+      "expected_body": {
+        "chat_id": -1001234567890,
+        "text": "Hello"
+      }
+    },
+    {
+      "id": "message_parse_mode_beats_config",
+      "config": {
+        "parse_mode": "HTML",
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "markdown"
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "parse_mode": "Markdown"
+      }
+    },
+    {
+      "id": "config_preview_true_applies",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": true,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": "x",
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_web_page_preview": true
+      }
+    },
+    {
+      "id": "config_preview_true_explicit_false_wins",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": true,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "disable_preview",
+            "value": false
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_web_page_preview": false
+      }
+    },
+    {
+      "id": "config_preview_true_explicit_true",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": true,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "disable_preview",
+            "value": true
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_web_page_preview": true
+      }
+    },
+    {
+      "id": "config_preview_false_unset_omits_key",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": "x",
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x"
+      }
+    },
+    {
+      "id": "config_preview_false_message_true",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "disable_preview"
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_web_page_preview": true
+      }
+    },
+    {
+      "id": "config_silent_true_applies",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": true
+      },
+      "chat_id": 1,
+      "message": "x",
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_notification": true
+      }
+    },
+    {
+      "id": "config_silent_true_explicit_false_wins",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": true
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "silent",
+            "value": false
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_notification": false
+      }
+    },
+    {
+      "id": "config_silent_false_message_true",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "silent"
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": "x",
+        "disable_notification": true
+      }
+    },
+    {
+      "id": "all_config_defaults",
+      "config": {
+        "parse_mode": "HTML",
+        "disable_web_page_preview": true,
+        "disable_notification": true
+      },
+      "chat_id": 5,
+      "message": "x",
+      "expected_body": {
+        "chat_id": 5,
+        "text": "x",
+        "parse_mode": "HTML",
+        "disable_web_page_preview": true,
+        "disable_notification": true
+      }
+    },
+    {
+      "id": "inline_keyboard_with_defaults",
+      "config": {
+        "parse_mode": "HTML",
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 5,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "button",
+            "text": "Go",
+            "url": "https://example.com"
+          },
+          {
+            "op": "callback_button",
+            "text": "Ok",
+            "data": "ok"
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 5,
+        "text": "x",
+        "parse_mode": "HTML",
+        "reply_markup": {
+          "inline_keyboard": [
+            [
+              {
+                "text": "Go",
+                "url": "https://example.com"
+              }
+            ],
+            [
+              {
+                "text": "Ok",
+                "callback_data": "ok"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "id": "message_chat_override_is_not_used_by_send_message",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 7,
+      "message": {
+        "ops": [
+          {
+            "op": "text",
+            "value": "x"
+          },
+          {
+            "op": "to",
+            "value": 99
+          }
+        ]
+      },
+      "expected_body": {
+        "chat_id": 7,
+        "text": "x"
+      }
+    },
+    {
+      "id": "empty_message_sends_empty_text",
+      "config": {
+        "parse_mode": null,
+        "disable_web_page_preview": false,
+        "disable_notification": false
+      },
+      "chat_id": 1,
+      "message": {
+        "ops": []
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "text": ""
+      }
+    }
+  ],
+  "media": [
+    {
+      "id": "photo_url",
+      "method": "sendPhoto",
+      "chat_id": 123,
+      "media": "https://example.com/a.jpg",
+      "extras": {},
+      "expected_body": {
+        "chat_id": 123,
+        "photo": "https://example.com/a.jpg"
+      }
+    },
+    {
+      "id": "photo_file_id_with_caption",
+      "method": "sendPhoto",
+      "chat_id": "@channel",
+      "media": "AgACAgIAAxkBAAI",
+      "extras": {
+        "caption": "Look",
+        "parse_mode": "HTML"
+      },
+      "expected_body": {
+        "chat_id": "@channel",
+        "photo": "AgACAgIAAxkBAAI",
+        "caption": "Look",
+        "parse_mode": "HTML"
+      }
+    },
+    {
+      "id": "photo_ignores_config_defaults",
+      "method": "sendPhoto",
+      "chat_id": 1,
+      "media": "p",
+      "extras": {},
+      "config": {
+        "parse_mode": "HTML",
+        "disable_web_page_preview": true,
+        "disable_notification": true
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "photo": "p"
+      }
+    },
+    {
+      "id": "photo_extras_override_base",
+      "method": "sendPhoto",
+      "chat_id": 1,
+      "media": "p",
+      "extras": {
+        "photo": "other",
+        "chat_id": 2
+      },
+      "expected_body": {
+        "chat_id": 2,
+        "photo": "other"
+      }
+    },
+    {
+      "id": "photo_extra_flags_pass_through",
+      "method": "sendPhoto",
+      "chat_id": 1,
+      "media": "p",
+      "extras": {
+        "disable_notification": false,
+        "has_spoiler": true
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "photo": "p",
+        "disable_notification": false,
+        "has_spoiler": true
+      }
+    },
+    {
+      "id": "document_url",
+      "method": "sendDocument",
+      "chat_id": -100555,
+      "media": "https://example.com/a.pdf",
+      "extras": {},
+      "expected_body": {
+        "chat_id": -100555,
+        "document": "https://example.com/a.pdf"
+      }
+    },
+    {
+      "id": "document_with_caption",
+      "method": "sendDocument",
+      "chat_id": 1,
+      "media": "BQACAgIAAxkBAAI",
+      "extras": {
+        "caption": "Invoice"
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "document": "BQACAgIAAxkBAAI",
+        "caption": "Invoice"
+      }
+    },
+    {
+      "id": "document_ignores_config_defaults",
+      "method": "sendDocument",
+      "chat_id": 1,
+      "media": "d",
+      "extras": {},
+      "config": {
+        "parse_mode": "MarkdownV2"
+      },
+      "expected_body": {
+        "chat_id": 1,
+        "document": "d"
+      }
+    }
+  ],
+  "missing_token": [
+    {
+      "id": "missing_token_send_message",
+      "call": "send_message",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    },
+    {
+      "id": "missing_token_send_message_plain",
+      "call": "send_message_plain",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    },
+    {
+      "id": "missing_token_send_photo",
+      "call": "send_photo",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    },
+    {
+      "id": "missing_token_send_document",
+      "call": "send_document",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    },
+    {
+      "id": "missing_token_get_me",
+      "call": "get_me",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    },
+    {
+      "id": "missing_token_request",
+      "call": "request",
+      "expected_error": "missing_token",
+      "expected_message_contains": "TELEGRAM_BOT_TOKEN",
+      "expected_requests": 0
+    }
+  ],
+  "responses": [
+    {
+      "id": "ok_returns_result_field",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 42
+            }
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 42
+        }
+      }
+    },
+    {
+      "id": "ok_without_result_returns_whole_body",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "ok": true,
+        "result": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "id": "ok_scalar_result",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": true
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "ok": true,
+        "result": true
+      }
+    },
+    {
+      "id": "bad_request",
+      "retry_times": 3,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: chat not found"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Bad Request: chat not found",
+          "message": "Telegram API Error [400]: Bad Request: chat not found",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "forbidden_bot_blocked",
+      "retry_times": 3,
+      "sequence": [
+        {
+          "status": 403,
+          "body": {
+            "ok": false,
+            "error_code": 403,
+            "description": "Forbidden: bot was blocked by the user"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 403,
+          "description": "Forbidden: bot was blocked by the user",
+          "message": "Telegram API Error [403]: Forbidden: bot was blocked by the user",
+          "rate_limit": false,
+          "bot_blocked": true,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "server_error_not_retried",
+      "retry_times": 3,
+      "sequence": [
+        {
+          "status": 500,
+          "body": {
+            "ok": false,
+            "error_code": 500,
+            "description": "Internal Server Error"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 500,
+          "description": "Internal Server Error",
+          "message": "Telegram API Error [500]: Internal Server Error",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "unauthorized",
+      "retry_times": 3,
+      "sequence": [
+        {
+          "status": 401,
+          "body": {
+            "ok": false,
+            "error_code": 401,
+            "description": "Unauthorized"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 401,
+          "description": "Unauthorized",
+          "message": "Telegram API Error [401]: Unauthorized",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "error_code_in_body_beats_http_status",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 403,
+            "description": "Forbidden"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 403,
+          "description": "Forbidden",
+          "message": "Telegram API Error [403]: Forbidden",
+          "rate_limit": false,
+          "bot_blocked": true,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "http_200_with_ok_false_uses_body_code",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: nope"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Bad Request: nope",
+          "message": "Telegram API Error [400]: Bad Request: nope",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "http_200_ok_false_without_code_uses_status_200",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": false,
+            "description": "odd"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 200,
+          "description": "odd",
+          "message": "Telegram API Error [200]: odd",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "missing_description_uses_default",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Unknown Telegram API error",
+          "message": "Telegram API Error [400]: Unknown Telegram API error",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "non_json_body_uses_status_and_default_description",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 502,
+          "body": "Bad Gateway"
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 502,
+          "description": "Unknown Telegram API error",
+          "message": "Telegram API Error [502]: Unknown Telegram API error",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "redact_raw_token",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: failed to call https://api.telegram.org/bot123456:AAEhBP0av28/getFile"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Bad Request: failed to call https://api.telegram.org/bot[REDACTED]/getFile",
+          "message": "Telegram API Error [400]: Bad Request: failed to call https://api.telegram.org/bot[REDACTED]/getFile",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "redact_url_encoded_token",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 404,
+          "body": {
+            "ok": false,
+            "error_code": 404,
+            "description": "Not Found: /bot123456%3AAAEhBP0av28/sendMessage"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 404,
+          "description": "Not Found: /bot[REDACTED]/sendMessage",
+          "message": "Telegram API Error [404]: Not Found: /bot[REDACTED]/sendMessage",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "redact_token_every_occurrence",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "123456:AAEhBP0av28 and 123456:AAEhBP0av28 and 123456%3AAAEhBP0av28"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "[REDACTED] and [REDACTED] and [REDACTED]",
+          "message": "Telegram API Error [400]: [REDACTED] and [REDACTED] and [REDACTED]",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "description_without_token_unchanged",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: message text is empty"
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Bad Request: message text is empty",
+          "message": "Telegram API Error [400]: Bad Request: message text is empty",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    },
+    {
+      "id": "rate_limit_no_retries_configured",
+      "retry_times": 0,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests: retry after 1",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        }
+      ],
+      "expected_requests": 1,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 429,
+          "description": "Too Many Requests: retry after 1",
+          "message": "Telegram API Error [429]: Too Many Requests: retry after 1",
+          "rate_limit": true,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "rate_limit_then_ok",
+      "retry_times": 2,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 1
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 1
+        }
+      }
+    },
+    {
+      "id": "rate_limit_twice_then_ok",
+      "retry_times": 2,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 2
+            }
+          }
+        }
+      ],
+      "expected_requests": 3,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 2
+        }
+      }
+    },
+    {
+      "id": "rate_limit_exhausts_retries",
+      "retry_times": 1,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 3
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 429,
+          "description": "Too Many Requests",
+          "message": "Telegram API Error [429]: Too Many Requests",
+          "rate_limit": true,
+          "bot_blocked": false,
+          "bad_request": false
+        }
+      }
+    },
+    {
+      "id": "rate_limit_from_http_status_only",
+      "retry_times": 1,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "description": "slow down",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 4
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 4
+        }
+      }
+    },
+    {
+      "id": "rate_limit_code_in_body_with_http_200_retries",
+      "retry_times": 1,
+      "sequence": [
+        {
+          "status": 200,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "slow down",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 5
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 5
+        }
+      }
+    },
+    {
+      "id": "rate_limit_without_retry_after_uses_configured_sleep",
+      "retry_times": 1,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 6
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "ok": true,
+        "result": {
+          "message_id": 6
+        }
+      }
+    },
+    {
+      "id": "non_rate_limit_error_after_rate_limit_stops",
+      "retry_times": 3,
+      "sequence": [
+        {
+          "status": 429,
+          "body": {
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": {
+              "retry_after": 0
+            }
+          }
+        },
+        {
+          "status": 400,
+          "body": {
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: nope"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {
+              "message_id": 7
+            }
+          }
+        }
+      ],
+      "expected_requests": 2,
+      "expected": {
+        "error": {
+          "kind": "api",
+          "code": 400,
+          "description": "Bad Request: nope",
+          "message": "Telegram API Error [400]: Bad Request: nope",
+          "rate_limit": false,
+          "bot_blocked": false,
+          "bad_request": true
+        }
+      }
+    }
+  ],
+  "chat_id_resolution": [
+    {
+      "id": "message_beats_route_and_config",
+      "message_to": "@msg",
+      "route": "@route",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@msg",
+      "expected_error": null
+    },
+    {
+      "id": "message_numeric",
+      "message_to": 111,
+      "route": "@route",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "111",
+      "expected_error": null
+    },
+    {
+      "id": "route_beats_config",
+      "message_to": null,
+      "route": "@route",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@route",
+      "expected_error": null
+    },
+    {
+      "id": "route_numeric_string",
+      "message_to": null,
+      "route": "222",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "222",
+      "expected_error": null
+    },
+    {
+      "id": "config_only",
+      "message_to": null,
+      "route": null,
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@cfg",
+      "expected_error": null
+    },
+    {
+      "id": "config_numeric_string",
+      "message_to": null,
+      "route": null,
+      "config_chat_id": "-100333",
+      "expected_chat_id": "-100333",
+      "expected_error": null
+    },
+    {
+      "id": "message_only",
+      "message_to": "@msg",
+      "route": null,
+      "config_chat_id": null,
+      "expected_chat_id": "@msg",
+      "expected_error": null
+    },
+    {
+      "id": "route_only",
+      "message_to": null,
+      "route": "@route",
+      "config_chat_id": null,
+      "expected_chat_id": "@route",
+      "expected_error": null
+    },
+    {
+      "id": "empty_route_falls_back_to_config",
+      "message_to": null,
+      "route": "",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@cfg",
+      "expected_error": null
+    },
+    {
+      "id": "empty_message_override_falls_back_to_route",
+      "message_to": "",
+      "route": "@route",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@route",
+      "expected_error": null
+    },
+    {
+      "id": "empty_route_and_empty_message_fall_back_to_config",
+      "message_to": "",
+      "route": "",
+      "config_chat_id": "@cfg",
+      "expected_chat_id": "@cfg",
+      "expected_error": null
+    },
+    {
+      "id": "nothing_set",
+      "message_to": null,
+      "route": null,
+      "config_chat_id": null,
+      "expected_chat_id": null,
+      "expected_error": "missing_chat_id"
+    },
+    {
+      "id": "everything_empty",
+      "message_to": "",
+      "route": "",
+      "config_chat_id": "",
+      "expected_chat_id": null,
+      "expected_error": "missing_chat_id"
+    }
+  ]
+}

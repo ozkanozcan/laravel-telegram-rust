@@ -14,6 +14,9 @@ use crate::messages;
 /// The public Telegram Bot API base URL (without the token).
 pub const DEFAULT_API_URL: &str = "https://api.telegram.org/bot";
 
+const PUBLIC_SERVER: &str = "https://api.telegram.org";
+const REDACTED: &str = "[REDACTED]";
+
 /// Settings of a [`TelegramBot`]; the equivalent of `config/telegram.php`.
 #[derive(Clone)]
 pub struct BotConfig {
@@ -379,10 +382,11 @@ impl TelegramBot {
                 .get("error_code")
                 .and_then(Value::as_i64)
                 .unwrap_or_else(|| i64::from(status.as_u16()));
-            let description = body
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or(messages::UNKNOWN_API_ERROR);
+            let description = self.redact(
+                body.get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or(messages::UNKNOWN_API_ERROR),
+            );
             let retry_after = body.pointer("/parameters/retry_after").and_then(Value::as_u64);
 
             if code == 429 && attempt < self.config.retry_times {
@@ -428,16 +432,30 @@ impl TelegramBot {
         self.request(method, Value::Object(params)).await
     }
 
-    // The PHP package builds `{api_url}/{token}/{method}`, which Telegram answers with 404 for the
-    // default `.../bot` base. The real form is `.../bot<TOKEN>/<method>`...
-    fn endpoint(&self, method: &str) -> String {
-        let base = &self.config.api_url;
+    /// The full request URL for a method: `<server>/bot<TOKEN>/<method>`.
+    ///
+    /// `api_url` may be the server root, the root with a trailing slash, the legacy `.../bot` form
+    /// or a custom Bot API server; an empty value means the public Telegram server. The result
+    /// contains the bot token, so never log it.
+    #[must_use]
+    pub fn endpoint(&self, method: &str) -> String {
+        let base = self.config.api_url.trim().trim_end_matches('/');
+        let base = base.strip_suffix("/bot").unwrap_or(base).trim_end_matches('/');
+        let base = if base.is_empty() { PUBLIC_SERVER } else { base };
 
-        if base.ends_with("/bot") {
-            format!("{base}{}/{method}", self.config.token)
-        } else {
-            format!("{base}/bot{}/{method}", self.config.token)
+        format!("{base}/bot{}/{method}", self.config.token)
+    }
+
+    /// Remove the bot token, raw or percent-encoded, from text that may end up in an error.
+    fn redact(&self, text: &str) -> String {
+        let token = &self.config.token;
+
+        if token.is_empty() {
+            return text.to_owned();
         }
+
+        text.replace(token.as_str(), REDACTED)
+            .replace(&percent_encode(token), REDACTED)
     }
 
     fn ensure_token(&self) -> Result<()> {
@@ -458,4 +476,21 @@ fn install_tls_provider() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
     });
+}
+
+/// Percent-encode everything except RFC 3986 unreserved characters, like PHP's `rawurlencode`.
+fn percent_encode(text: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut encoded = String::with_capacity(text.len());
+
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+
+    encoded
 }

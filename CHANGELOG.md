@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/) (0.x releases may change the API between minor versions).
 
+## [Unreleased]
+
+### Added
+
+- `fixtures/telegram.json`, shared with the PHP package `ozkanozcan/laravel-telegram`, and `tests/fixtures.rs` that runs it: request URLs, message payloads, media payloads, missing-token errors, error and retry behavior, chat id resolution and message serialization.
+- `TelegramBot::endpoint(method)`: the full `<server>/bot<TOKEN>/<method>` request URL.
+
+### Fixed
+
+- The bot token is now redacted (raw and percent-encoded) from the description of API errors, like the PHP package does.
+- An empty `api_url` now means the public Telegram server instead of building a broken URL.
+
 ## [0.1.2] - 2026-12-02
 
 ### Changed

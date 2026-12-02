@@ -10,7 +10,7 @@ repository = "https://github.com/ozkanozcan/laravel-telegram-rust"
 readme = "README.md"
 keywords = ["laravel", "telegram", "bot", "notifications", "ozsuite"]
 categories = ["web-programming", "api-bindings"]
-include = ["src/**", "examples/**", "tests/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
+include = ["src/**", "examples/**", "tests/**", "fixtures/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [features]
 default = ["laravel"]
