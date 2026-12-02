@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::error::{ApiError, ChannelError, Error, Result};
 use crate::message::{ChatId, ParseMode, TelegramMessage};
 use crate::messages;
+use crate::webhook::{CallbackAnswer, WebhookConfig, WebhookError, WebhookInfo};
 
 /// The public Telegram Bot API base URL (without the token).
 pub const DEFAULT_API_URL: &str = "https://api.telegram.org/bot";
@@ -354,6 +355,69 @@ impl TelegramBot {
             .map_err(|error| Error::Api(ApiError::new(format!("Unexpected getMe result: {error}"), 0)))
     }
 
+    /// Tell Telegram to post updates to `webhook.url` (`setWebhook`).
+    ///
+    /// The configuration is checked first; a missing URL or a secret token Telegram would refuse
+    /// is answered locally as a `400` [`ApiError`], without a request.
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message).
+    pub async fn set_webhook(&self, webhook: &WebhookConfig) -> Result<()> {
+        webhook.validate().map_err(local_bad_request)?;
+
+        let params = serde_json::to_value(webhook).map_err(|error| ApiError::new(error.to_string(), 0))?;
+
+        self.request("setWebhook", params).await.map(drop)
+    }
+
+    /// Remove the webhook (`deleteWebhook`), for example to go back to long polling.
+    /// `drop_pending_updates` also discards the updates not delivered yet.
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message).
+    pub async fn delete_webhook(&self, drop_pending_updates: bool) -> Result<()> {
+        self.request("deleteWebhook", json!({ "drop_pending_updates": drop_pending_updates }))
+            .await
+            .map(drop)
+    }
+
+    /// The current webhook status (`getWebhookInfo`).
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message); also an [`ApiError`] with code `0` when the
+    /// result is not a webhook info object.
+    pub async fn get_webhook_info(&self) -> Result<WebhookInfo> {
+        let result = self.request("getWebhookInfo", json!({})).await?;
+
+        serde_json::from_value(result).map_err(|error| {
+            Error::Api(ApiError::new(
+                self.redact(&format!("Unexpected getWebhookInfo result: {error}")),
+                0,
+            ))
+        })
+    }
+
+    /// Answer the press of an inline callback button (`answerCallbackQuery`). Telegram shows a
+    /// spinner on the button until it is answered.
+    ///
+    /// An empty callback query id is answered locally as a `400` [`ApiError`], without a request.
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message).
+    pub async fn answer_callback_query(&self, answer: &CallbackAnswer) -> Result<()> {
+        if answer.callback_query_id.trim().is_empty() {
+            return Err(local_bad_request(WebhookError::MissingCallbackId));
+        }
+
+        let params = serde_json::to_value(answer).map_err(|error| ApiError::new(error.to_string(), 0))?;
+
+        self.request("answerCallbackQuery", params).await.map(drop)
+    }
+
     /// Call any Telegram Bot API method with a JSON body (`request`).
     ///
     /// Returns the `result` field of the answer (or the whole body when there is none). HTTP 429
@@ -465,6 +529,11 @@ impl TelegramBot {
 
         Ok(())
     }
+}
+
+/// A request refused before calling Telegram, reported the way Telegram reports a bad request.
+fn local_bad_request(error: WebhookError) -> Error {
+    ApiError::new(error.to_string(), 400).into()
 }
 
 fn install_tls_provider() {

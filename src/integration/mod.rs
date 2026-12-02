@@ -7,7 +7,9 @@ mod channel;
 mod command;
 mod config;
 mod provider;
+mod webhook;
 
 pub use channel::Telegram;
 pub use config::TelegramConfig;
 pub use provider::TelegramServiceProvider;
+pub use webhook::{TelegramWebhook, TelegramWebhookConfig};

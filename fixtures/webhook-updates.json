@@ -1,0 +1,121 @@
+{
+  "message": {
+    "kind": "message",
+    "chat_id": 123456789,
+    "update": {
+      "update_id": 10000001,
+      "message": {
+        "message_id": 1365,
+        "from": { "id": 123456789, "is_bot": false, "first_name": "Ada", "last_name": "Lovelace", "username": "ada", "language_code": "tr", "is_premium": true },
+        "chat": { "id": 123456789, "first_name": "Ada", "last_name": "Lovelace", "username": "ada", "type": "private" },
+        "date": 1764633600,
+        "text": "/start hello",
+        "entities": [{ "offset": 0, "length": 6, "type": "bot_command" }],
+        "link_preview_options": { "is_disabled": true }
+      }
+    }
+  },
+  "edited_message": {
+    "kind": "edited_message",
+    "chat_id": -1001234567890,
+    "update": {
+      "update_id": 10000002,
+      "edited_message": {
+        "message_id": 77,
+        "from": { "id": 42, "is_bot": false, "first_name": "Grace" },
+        "chat": { "id": -1001234567890, "title": "Ops", "type": "supergroup" },
+        "date": 1764633600,
+        "edit_date": 1764633660,
+        "text": "fixed typo"
+      }
+    }
+  },
+  "channel_post": {
+    "kind": "channel_post",
+    "chat_id": -1009876543210,
+    "update": {
+      "update_id": 10000003,
+      "channel_post": {
+        "message_id": 5,
+        "sender_chat": { "id": -1009876543210, "title": "News", "username": "news", "type": "channel" },
+        "chat": { "id": -1009876543210, "title": "News", "username": "news", "type": "channel" },
+        "date": 1764633600,
+        "caption": "Release notes",
+        "document": { "file_id": "BQACAgIAAxkBAAI", "file_unique_id": "AgADBQAC", "file_name": "notes.pdf", "mime_type": "application/pdf", "file_size": 20480 }
+      }
+    }
+  },
+  "edited_channel_post": {
+    "kind": "edited_channel_post",
+    "chat_id": -1009876543210,
+    "update": {
+      "update_id": 10000004,
+      "edited_channel_post": {
+        "message_id": 5,
+        "chat": { "id": -1009876543210, "title": "News", "type": "channel" },
+        "date": 1764633600,
+        "photo": [
+          { "file_id": "small", "file_unique_id": "s1", "width": 90, "height": 60, "file_size": 1200 },
+          { "file_id": "large", "file_unique_id": "l1", "width": 1280, "height": 853 }
+        ]
+      }
+    }
+  },
+  "callback_query": {
+    "kind": "callback_query",
+    "chat_id": 123456789,
+    "update": {
+      "update_id": 10000005,
+      "callback_query": {
+        "id": "4382bfdwdsb323b2d9",
+        "from": { "id": 123456789, "is_bot": false, "first_name": "Ada" },
+        "message": {
+          "message_id": 1366,
+          "from": { "id": 987654321, "is_bot": true, "first_name": "Ops Bot", "username": "ops_bot" },
+          "chat": { "id": 123456789, "first_name": "Ada", "type": "private" },
+          "date": 1764633600,
+          "text": "Approve the deploy?",
+          "reply_markup": { "inline_keyboard": [[{ "text": "Yes", "callback_data": "approve:7" }]] }
+        },
+        "chat_instance": "-8123456789",
+        "data": "approve:7"
+      }
+    }
+  },
+  "inline_callback_query": {
+    "kind": "callback_query",
+    "chat_id": null,
+    "update": {
+      "update_id": 10000006,
+      "callback_query": {
+        "id": "99xx",
+        "from": { "id": 123456789, "is_bot": false, "first_name": "Ada" },
+        "inline_message_id": "AAAAAQ",
+        "chat_instance": "-8123456789",
+        "data": "vote:up"
+      }
+    }
+  },
+  "my_chat_member": {
+    "kind": "my_chat_member",
+    "chat_id": 123456789,
+    "update": {
+      "update_id": 10000007,
+      "my_chat_member": {
+        "chat": { "id": 123456789, "first_name": "Ada", "type": "private" },
+        "from": { "id": 123456789, "is_bot": false, "first_name": "Ada" },
+        "date": 1764633600,
+        "old_chat_member": { "user": { "id": 987654321, "is_bot": true, "first_name": "Ops Bot" }, "status": "member" },
+        "new_chat_member": { "user": { "id": 987654321, "is_bot": true, "first_name": "Ops Bot" }, "status": "kicked", "until_date": 0 }
+      }
+    }
+  },
+  "unknown": {
+    "kind": "",
+    "chat_id": null,
+    "update": {
+      "update_id": 10000008,
+      "poll": { "id": "5432", "question": "Lunch?", "options": [], "total_voter_count": 0, "is_closed": false }
+    }
+  }
+}

@@ -56,6 +56,7 @@ Settings are read from the environment, with the same variable names as the PHP 
 | `TELEGRAM_RETRY_SLEEP_MS` | `1000` | Wait between retries when Telegram sends no `retry_after`. |
 | `TELEGRAM_PROXY` | none | Proxy URL. |
 | `TELEGRAM_LOGGING` | `false` | Emit a `tracing` debug event for every sent message. |
+| `TELEGRAM_WEBHOOK_SECRET` | empty | Secret token for incoming webhooks (see [Webhooks](#webhooks)). |
 
 To change one field in code, use `config.section_mut::<TelegramConfig>()` in `with_config`.
 The bot token is never logged, is redacted from `Debug` output and is removed from transport errors.
@@ -128,6 +129,109 @@ Errors are typed: `Error::Api(ApiError)` with `code()`, `description()`, `is_rat
 `is_bad_request()`; `Error::Channel(ChannelError)` for a missing token or chat id; `Error::Http` for transport
 failures. HTTP 429 answers are retried up to `retry_times`.
 
+## Webhooks
+
+Telegram can post every update your bot receives (messages, button presses, being added to or
+removed from a chat) to an HTTPS endpoint of your application.
+
+### 1. Choose a secret
+
+Telegram sends the secret you give it back in the `X-Telegram-Bot-Api-Secret-Token` header of
+every update, so your endpoint can tell Telegram from anyone else. It must be 1 to 256 characters
+of `A-Z`, `a-z`, `0-9`, `_` and `-`. Put it in `.env`:
+
+```dotenv
+TELEGRAM_WEBHOOK_SECRET=a-long-random-string_0123456789
+```
+
+The handler refuses every request while the secret is empty; verification is never skipped.
+
+### 2. Mount the handler
+
+No route is registered for you. Write a handler that passes the request and your update callback
+to `TelegramWebhook`, and mount it outside the `web` group (Telegram sends no CSRF token), for
+example in `src/routes/api.rs`:
+
+```rust
+use laravel::prelude::*;
+use laravel_telegram::{CallbackAnswer, TelegramBot, TelegramMessage, TelegramWebhook, Update, UpdateKind};
+
+pub async fn telegram(request: Request) -> Response {
+    TelegramWebhook::from_config().handle(&request, on_update).await
+}
+
+async fn on_update(update: Update) -> laravel::Result<()> {
+    let bot = laravel::resolve::<TelegramBot>().await?;
+
+    if let Some(query) = &update.callback_query {
+        bot.answer_callback_query(&CallbackAnswer::new(&query.id).text("Done")).await?;
+    } else if update.kind() == UpdateKind::Message
+        && let Some(chat) = update.chat_id()
+    {
+        bot.send_message(chat, TelegramMessage::create("Got it")).await?;
+    }
+
+    Ok(())
+}
+```
+
+```rust
+// src/routes/api.rs (served under /api)
+route.post("/telegram/webhook", handlers::telegram);
+```
+
+The handler answers:
+
+| Status | When |
+| --- | --- |
+| `200` | The update was handled. |
+| `400` | The body is not a Telegram update. |
+| `401` | The secret token header is missing or wrong. |
+| `405` | The method is not `POST` (with `Allow: POST`). |
+| `413` | The body is over the limit (1 MiB, change it with `.max_body_bytes(n)`). |
+| `500` | No secret is configured, or your callback returned an error. |
+
+Telegram delivers an update again after a `500`, so make the callback idempotent (`update.update_id`
+is unique). `TelegramWebhook::new(secret)` takes the secret directly instead of reading the
+configuration.
+
+### 3. Register the webhook
+
+```rust
+use laravel_telegram::{TelegramBot, WebhookConfig};
+
+let bot = laravel::resolve::<TelegramBot>().await?;
+
+bot.set_webhook(
+    &WebhookConfig::new("https://example.com/api/telegram/webhook")
+        .secret_token(&laravel::config().section::<laravel_telegram::TelegramWebhookConfig>().secret)
+        .allowed_updates(["message", "callback_query", "my_chat_member"]),
+)
+.await?;
+
+let info = bot.get_webhook_info().await?; // url, pending_update_count, last_error_message, ...
+bot.delete_webhook(false).await?;         // back to no webhook; `true` also drops pending updates
+```
+
+`WebhookConfig` also takes `max_connections`, `drop_pending_updates` and `ip_address`. A missing URL
+or a secret Telegram would refuse is reported as a `400` `ApiError` without calling Telegram.
+
+### Updates
+
+`Update` is typed with serde and ignores fields it does not model. It holds `update_id` and one of
+`message`, `edited_message`, `channel_post`, `edited_channel_post` (`IncomingMessage`),
+`callback_query` (`CallbackQuery`) or `my_chat_member` (`ChatMemberUpdated`). `update.kind()` says
+which one is set (`UpdateKind::Unknown` for other update types), and `update.chat_id()` returns the
+chat it belongs to. The `User`, `Chat`, `MessageEntity`, `PhotoSize`, `Document` and `ChatMember`
+types live in `laravel_telegram::webhook`.
+
+### Without the framework
+
+The checks do not depend on Laravel Rust. `WebhookVerifier::new(secret).verify(method,
+secret_header, body)` checks the method, the secret (in constant time), the body size and the JSON,
+and returns the `Update` or a `WebhookError` whose `status()` is the HTTP status to answer.
+`verify_secret_token(header, secret)` and `Update::parse(body)` are available on their own.
+
 ## Message reference
 
 | Method | PHP equivalent | Effect |
@@ -161,9 +265,9 @@ It calls `getMe`, prints the bot's username, name and id, then sends a test mess
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `laravel` | yes | `TelegramConfig`, `TelegramServiceProvider`, the `Telegram` channel and `telegram:test`. Depends on `laravel-rust` with default features off. |
+| `laravel` | yes | `TelegramConfig`, `TelegramServiceProvider`, the `Telegram` channel, `telegram:test` and the `TelegramWebhook` handler. Depends on `laravel-rust` with default features off. |
 
-With `--no-default-features` you get `TelegramBot`, `TelegramMessage` and the error types only. The HTTP stack
+With `--no-default-features` you get `TelegramBot`, `TelegramMessage`, the error types and the `webhook` module. The HTTP stack
 (`reqwest` 0.13 with rustls and the `ring` provider) matches `laravel-rust`, so applications compile one copy.
 
 ## Translations
@@ -179,7 +283,7 @@ cargo test --no-default-features
 ```
 
 Tests use a local mock server and never call Telegram. The PHP and Rust versions share `fixtures/telegram.json`
-(request URLs, payloads, error and retry behavior, chat id resolution, message serialization), run by `tests/fixtures.rs`. In your application, use `notification::fake()` and
+(request URLs, payloads, error and retry behavior, chat id resolution, message serialization), run by `tests/fixtures.rs`. Webhook updates are in `fixtures/webhook-updates.json`. In your application, use `notification::fake()` and
 `sent.message::<Telegram>()` to assert on notifications.
 
 ## OzSuite packages

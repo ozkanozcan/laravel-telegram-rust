@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/) (0.x releases may change the API between minor versions).
 
+## [Unreleased]
+
+### Added
+
+- Webhooks. Bot API methods `set_webhook` (`WebhookConfig`: url, secret token, allowed updates, max connections,
+  drop pending updates, IP address), `delete_webhook`, `get_webhook_info` (`WebhookInfo`) and `answer_callback_query`
+  (`CallbackAnswer`).
+- `webhook` module, framework-independent: typed `Update` parsing with serde (`message`, `edited_message`,
+  `channel_post`, `edited_channel_post`, `callback_query`, `my_chat_member`; unknown fields ignored; 1 MiB body
+  limit), `Update::kind()` and `Update::chat_id()`, `verify_secret_token` (constant-time check of the
+  `X-Telegram-Bot-Api-Secret-Token` header; an empty configured secret refuses) and `WebhookVerifier`, which runs every
+  check and maps failures to HTTP statuses.
+- `TelegramWebhook`, a ready webhook handler for Laravel Rust, and the `TelegramWebhookConfig` section
+  (`TELEGRAM_WEBHOOK_SECRET`). It answers `405`, `401`, `413`, `400`, `500` (callback error, so Telegram retries) or
+  `200`. No route is registered automatically; the README shows how to mount it.
+- `fixtures/webhook-updates.json` and tests for the methods, the parser, the verifier and the handler.
+- `.env.example` with every `TELEGRAM_*` variable.
+
 ## [0.1.3] - 2026-12-02
 
 ### Added
