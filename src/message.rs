@@ -5,6 +5,8 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::options::{SendOptions, parse_mode_options, shared_options};
+
 /// A Telegram chat identifier: a numeric id, or an `@channelname` style username.
 ///
 /// The PHP package accepts `string|int`; this is the typed equivalent.
@@ -118,8 +120,12 @@ impl std::str::FromStr for ParseMode {
     }
 }
 
-/// One inline keyboard button: either a URL button or a callback button.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One inline keyboard button: a URL, callback, Web App or disabled button.
+///
+/// Fields of the Bot API `InlineKeyboardButton` without a field of their own here (`web_app`,
+/// `style`, `icon_custom_emoji_id`, `login_url`, `switch_inline_query`, ...) live in
+/// [`extra`](Self::extra).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineButton {
     /// Label shown on the button.
     pub text: String,
@@ -129,6 +135,9 @@ pub struct InlineButton {
     /// Data sent back to the bot when the button is pressed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback_data: Option<String>,
+    /// Every other `InlineKeyboardButton` field.
+    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+    pub extra: Map<String, Value>,
 }
 
 impl InlineButton {
@@ -138,7 +147,7 @@ impl InlineButton {
         Self {
             text: text.into(),
             url: Some(url.into()),
-            callback_data: None,
+            ..Self::default()
         }
     }
 
@@ -147,11 +156,53 @@ impl InlineButton {
     pub fn callback(text: impl Into<String>, callback_data: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            url: None,
             callback_data: Some(callback_data.into()),
+            ..Self::default()
         }
     }
+
+    /// A button that opens a Web App at `url`.
+    #[must_use]
+    pub fn web_app(text: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+        .with("web_app", json!({ "url": url.into() }))
+    }
+
+    /// A disabled button that does nothing when pressed.
+    #[must_use]
+    pub fn disabled(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+        .with("disabled", Value::Object(Map::new()))
+    }
+
+    /// Set the button style: `danger` (red), `success` (green) or `primary` (blue).
+    #[must_use]
+    pub fn style(self, style: impl Into<String>) -> Self {
+        self.with("style", style.into())
+    }
+
+    /// Show a custom emoji as the button icon.
+    #[must_use]
+    pub fn icon_custom_emoji_id(self, emoji_id: impl Into<String>) -> Self {
+        self.with("icon_custom_emoji_id", emoji_id.into())
+    }
+
+    /// Set any other `InlineKeyboardButton` field.
+    #[must_use]
+    pub fn with(mut self, key: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extra.insert(key.into(), value.into());
+        self
+    }
 }
+
+/// Telegram's limit for the text of one message, in characters.
+pub const MAX_MESSAGE_LENGTH: usize = 4096;
 
 /// Fluent builder for a Telegram `sendMessage` payload.
 ///
@@ -173,15 +224,18 @@ pub struct TelegramMessage {
     text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parse_mode: Option<ParseMode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    plain: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     disable_web_page_preview: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    disable_notification: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    chat_id: Option<ChatId>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    inline_keyboard: Vec<Vec<InlineButton>>,
+    chunk_size: Option<usize>,
+    #[serde(flatten)]
+    options: SendOptions,
 }
+
+shared_options!(TelegramMessage);
+parse_mode_options!(TelegramMessage);
 
 impl TelegramMessage {
     /// An empty message (`text` unset).
@@ -209,29 +263,48 @@ impl TelegramMessage {
         self.text(text)
     }
 
-    /// Set the parse mode (`parseMode`).
+    /// Append a line: the text and a newline (`line`).
     #[must_use]
-    pub fn parse_mode(mut self, mode: ParseMode) -> Self {
-        self.parse_mode = Some(mode);
+    pub fn line(mut self, line: impl AsRef<str>) -> Self {
+        let text = self.text.get_or_insert_with(String::new);
+        text.push_str(line.as_ref());
+        text.push('\n');
         self
     }
 
-    /// Use HTML parse mode.
+    /// Append a line when `condition` is true (`lineIf`).
     #[must_use]
-    pub fn html(self) -> Self {
-        self.parse_mode(ParseMode::Html)
+    pub fn line_if(self, condition: bool, line: impl AsRef<str>) -> Self {
+        if condition { self.line(line) } else { self }
     }
 
-    /// Use Markdown parse mode.
+    /// Append a line escaped for the parse mode set so far (`escapedLine`): the full special
+    /// character set for MarkdownV2, `_`, `*`, `` ` `` and `[` for Markdown, nothing for HTML or no
+    /// parse mode.
+    /// Set the parse mode first.
     #[must_use]
-    pub fn markdown(self) -> Self {
-        self.parse_mode(ParseMode::Markdown)
+    pub fn escaped_line(self, line: impl AsRef<str>) -> Self {
+        let line = line.as_ref();
+        let escaped = match self.parse_mode {
+            Some(ParseMode::MarkdownV2) => Self::escape_markdown(&line.replace('\\', "\\\\")),
+            Some(ParseMode::Markdown) => Self::escape_legacy_markdown(line),
+            _ => line.to_owned(),
+        };
+
+        self.line(escaped)
     }
 
-    /// Use MarkdownV2 parse mode (`markdownV2`).
+    /// Escape every MarkdownV2 special character with a backslash (`escapeMarkdown`).
     #[must_use]
-    pub fn markdown_v2(self) -> Self {
-        self.parse_mode(ParseMode::MarkdownV2)
+    pub fn escape_markdown(text: &str) -> String {
+        escape(text, "_*[]()~`>#+-=|{}.!")
+    }
+
+    /// Escape the characters legacy Markdown supports escaping: `_`, `*`, `` ` `` and `[`
+    /// (`escapeLegacyMarkdown`).
+    #[must_use]
+    pub fn escape_legacy_markdown(text: &str) -> String {
+        escape(text, "_*`[")
     }
 
     /// Disable link previews in this message (`disablePreview()`).
@@ -249,45 +322,39 @@ impl TelegramMessage {
         self
     }
 
-    /// Send this message silently, without a notification sound (`silent()`).
+    /// Set explicit message entities instead of a parse mode (`entities`).
     #[must_use]
-    pub fn silent(self) -> Self {
-        self.set_silent(true)
-    }
-
-    /// Set silent delivery on or off explicitly (`silent($silent)`).
-    ///
-    /// An explicit `false` overrides a configured `TELEGRAM_DISABLE_NOTIFICATION=true`.
-    #[must_use]
-    pub fn set_silent(mut self, silent: bool) -> Self {
-        self.disable_notification = Some(silent);
+    pub fn entities(mut self, entities: Value) -> Self {
+        self.options.param("entities", entities);
         self
     }
 
-    /// Override the recipient chat for this message (`to`).
+    /// Set the `LinkPreviewOptions` object (`linkPreviewOptions`).
     #[must_use]
-    pub fn to(mut self, chat_id: impl Into<ChatId>) -> Self {
-        self.chat_id = Some(chat_id.into());
+    pub fn link_preview_options(mut self, options: Value) -> Self {
+        self.options.param("link_preview_options", options);
         self
     }
 
-    /// Add a URL button in a new row (`button`).
+    /// Split text longer than `limit` characters into several messages (`chunk`). The limit is
+    /// capped at Telegram's 4,096; a split prefers the last newline, then the last space. The
+    /// keyboard goes with the last message.
     #[must_use]
-    pub fn button(self, text: impl Into<String>, url: impl Into<String>) -> Self {
-        self.button_row([InlineButton::url(text, url)])
-    }
-
-    /// Add a callback button in a new row (`callbackButton`).
-    #[must_use]
-    pub fn callback_button(self, text: impl Into<String>, callback_data: impl Into<String>) -> Self {
-        self.button_row([InlineButton::callback(text, callback_data)])
-    }
-
-    /// Add several buttons in one row (`buttonRow`).
-    #[must_use]
-    pub fn button_row(mut self, buttons: impl IntoIterator<Item = InlineButton>) -> Self {
-        self.inline_keyboard.push(buttons.into_iter().collect());
+    pub fn chunk(mut self, limit: usize) -> Self {
+        self.chunk_size = (limit > 0).then_some(limit);
         self
+    }
+
+    /// The chunk size set with [`chunk`](Self::chunk), if any.
+    #[must_use]
+    pub fn get_chunk_size(&self) -> Option<usize> {
+        self.chunk_size
+    }
+
+    /// Whether the text is sent in chunks (`shouldChunk`).
+    #[must_use]
+    pub fn should_chunk(&self) -> bool {
+        self.chunk_size.is_some()
     }
 
     /// The message text, if one was set (`getText`).
@@ -296,22 +363,23 @@ impl TelegramMessage {
         self.text.as_deref()
     }
 
-    /// The parse mode set on this message, if any.
+    /// The text split the way [`chunk`](Self::chunk) sends it: one part without a chunk size.
     #[must_use]
-    pub fn get_parse_mode(&self) -> Option<ParseMode> {
-        self.parse_mode
+    pub fn text_chunks(&self) -> Vec<String> {
+        let text = self.text.clone().unwrap_or_default();
+
+        match self.chunk_size {
+            Some(limit) => chunk_text(&text, limit),
+            None => vec![text],
+        }
     }
 
-    /// The chat override, if any (`getChatId`).
-    #[must_use]
-    pub fn get_chat_id(&self) -> Option<&ChatId> {
-        self.chat_id.as_ref()
+    pub(crate) fn disable_web_page_preview(&self) -> Option<bool> {
+        self.disable_web_page_preview
     }
 
-    /// The inline keyboard rows.
-    #[must_use]
-    pub fn get_inline_keyboard(&self) -> &[Vec<InlineButton>] {
-        &self.inline_keyboard
+    pub(crate) fn send_options(&self) -> &SendOptions {
+        &self.options
     }
 
     /// Build the Telegram API payload (`toArray`), without `chat_id`.
@@ -329,16 +397,7 @@ impl TelegramMessage {
             payload.insert("disable_web_page_preview".into(), Value::Bool(disable));
         }
 
-        if let Some(silent) = self.disable_notification {
-            payload.insert("disable_notification".into(), Value::Bool(silent));
-        }
-
-        if !self.inline_keyboard.is_empty() {
-            payload.insert(
-                "reply_markup".into(),
-                json!({ "inline_keyboard": self.inline_keyboard }),
-            );
-        }
+        self.options.apply(&mut payload);
 
         Value::Object(payload)
     }
@@ -354,4 +413,58 @@ impl From<String> for TelegramMessage {
     fn from(text: String) -> Self {
         Self::create(text)
     }
+}
+
+fn escape(text: &str, special: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+
+    for character in text.chars() {
+        if special.contains(character) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+
+    escaped
+}
+
+/// Split `text` into parts of at most `limit` characters (capped at 4,096), breaking at the last
+/// newline, else the last space, else hard; the delimiter a split happens at is dropped. The PHP
+/// package's `chunkStrings`.
+#[must_use]
+pub fn chunk_text(text: &str, limit: usize) -> Vec<String> {
+    let limit = limit.clamp(1, MAX_MESSAGE_LENGTH);
+    let characters: Vec<char> = text.chars().collect();
+
+    if characters.len() <= limit {
+        return vec![text.to_owned()];
+    }
+
+    let mut chunks = Vec::new();
+    let mut rest = &characters[..];
+
+    while rest.len() > limit {
+        let slice = &rest[..limit];
+        let split = ['\n', ' '].iter().find_map(|delimiter| {
+            slice
+                .iter()
+                .rposition(|character| character == delimiter)
+                .filter(|&at| at > 0)
+        });
+
+        match split {
+            Some(at) => {
+                chunks.push(rest[..at].iter().collect());
+                rest = &rest[at + 1..];
+            }
+            None => {
+                chunks.push(slice.iter().collect());
+                rest = &rest[limit..];
+            }
+        }
+    }
+
+    chunks.push(rest.iter().collect());
+
+    chunks
 }

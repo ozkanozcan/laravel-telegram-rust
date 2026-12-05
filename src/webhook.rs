@@ -10,6 +10,7 @@
 //! [`WebhookConfig`] that carries a secret token.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 /// The request header in which Telegram sends the secret token given to `setWebhook`.
 pub const SECRET_TOKEN_HEADER: &str = "X-Telegram-Bot-Api-Secret-Token";
@@ -382,6 +383,22 @@ pub enum UpdateKind {
     CallbackQuery,
     /// A change of the bot's own membership of a chat.
     MyChatMember,
+    /// An incoming inline query.
+    InlineQuery,
+    /// The result of an inline query the user chose.
+    ChosenInlineResult,
+    /// An incoming shipping query (payments).
+    ShippingQuery,
+    /// An incoming pre-checkout query (payments).
+    PreCheckoutQuery,
+    /// A new state of a poll.
+    Poll,
+    /// A user changed their answer in a non-anonymous poll.
+    PollAnswer,
+    /// A change of a chat member's status.
+    ChatMember,
+    /// A request to join a chat.
+    ChatJoinRequest,
     /// An update type this crate does not model.
     Unknown,
 }
@@ -397,6 +414,14 @@ impl UpdateKind {
             Self::EditedChannelPost => "edited_channel_post",
             Self::CallbackQuery => "callback_query",
             Self::MyChatMember => "my_chat_member",
+            Self::InlineQuery => "inline_query",
+            Self::ChosenInlineResult => "chosen_inline_result",
+            Self::ShippingQuery => "shipping_query",
+            Self::PreCheckoutQuery => "pre_checkout_query",
+            Self::Poll => "poll",
+            Self::PollAnswer => "poll_answer",
+            Self::ChatMember => "chat_member",
+            Self::ChatJoinRequest => "chat_join_request",
             Self::Unknown => "",
         }
     }
@@ -409,7 +434,7 @@ impl std::fmt::Display for UpdateKind {
 }
 
 /// One incoming update. At most one optional field is set; fields Telegram sends that are not
-/// modelled here are ignored.
+/// modelled here are kept in [`extra`](Self::extra).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Update {
     /// The update's sequence number. Telegram retries failed deliveries, so use it to process
@@ -433,6 +458,34 @@ pub struct Update {
     /// A change of the bot's own membership of a chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub my_chat_member: Option<ChatMemberUpdated>,
+    /// An incoming inline query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_query: Option<InlineQuery>,
+    /// The result of an inline query the user chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen_inline_result: Option<ChosenInlineResult>,
+    /// An incoming shipping query, kept as JSON because payments are not modelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipping_query: Option<Value>,
+    /// An incoming pre-checkout query, kept as JSON because payments are not modelled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_checkout_query: Option<Value>,
+    /// A new state of a poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// A user changed their answer in a non-anonymous poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll_answer: Option<PollAnswer>,
+    /// A change of a chat member's status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_member: Option<ChatMemberUpdated>,
+    /// A request to join a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_join_request: Option<ChatJoinRequest>,
+    /// Every other field of the update, kept as JSON (for example update types this crate does not
+    /// model).
+    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+    pub extra: Map<String, Value>,
 }
 
 impl Update {
@@ -481,9 +534,44 @@ impl Update {
             UpdateKind::CallbackQuery
         } else if self.my_chat_member.is_some() {
             UpdateKind::MyChatMember
+        } else if self.inline_query.is_some() {
+            UpdateKind::InlineQuery
+        } else if self.chosen_inline_result.is_some() {
+            UpdateKind::ChosenInlineResult
+        } else if self.shipping_query.is_some() {
+            UpdateKind::ShippingQuery
+        } else if self.pre_checkout_query.is_some() {
+            UpdateKind::PreCheckoutQuery
+        } else if self.poll.is_some() {
+            UpdateKind::Poll
+        } else if self.poll_answer.is_some() {
+            UpdateKind::PollAnswer
+        } else if self.chat_member.is_some() {
+            UpdateKind::ChatMember
+        } else if self.chat_join_request.is_some() {
+            UpdateKind::ChatJoinRequest
         } else {
             UpdateKind::Unknown
         }
+    }
+
+    /// The Bot API name of the update's payload field, for example `"message"`. For an update
+    /// type this crate does not model it is the first key of [`extra`](Self::extra); `None` when
+    /// the update carries nothing.
+    ///
+    /// The equivalent of the PHP SDK `Update::objectType()`.
+    #[must_use]
+    pub fn object_type(&self) -> Option<&str> {
+        match self.kind() {
+            UpdateKind::Unknown => self.extra.keys().next().map(String::as_str),
+            kind => Some(kind.as_str()),
+        }
+    }
+
+    /// Whether the message of the update holds a bot command.
+    #[must_use]
+    pub fn has_command(&self) -> bool {
+        self.any_message().is_some_and(IncomingMessage::has_command)
     }
 
     /// The message of a `message`, `edited_message`, `channel_post` or `edited_channel_post`
@@ -508,7 +596,17 @@ impl Update {
             return query.message.as_ref().and_then(|message| message.chat.as_ref());
         }
 
-        self.my_chat_member.as_ref().and_then(|member| member.chat.as_ref())
+        if let Some(member) = &self.my_chat_member {
+            return member.chat.as_ref();
+        }
+
+        if let Some(member) = &self.chat_member {
+            return member.chat.as_ref();
+        }
+
+        self.chat_join_request
+            .as_ref()
+            .and_then(|request| request.chat.as_ref())
     }
 
     /// The id of the chat the update belongs to, or `None` when it has none (an unknown kind, or
@@ -554,6 +652,79 @@ pub struct IncomingMessage {
     /// The message this one replies to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_message: Option<Box<IncomingMessage>>,
+    /// The forum topic the message belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_thread_id: Option<i64>,
+    /// Identifies the album a media message belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_group_id: Option<String>,
+    /// The channel or anonymous group the message was sent on behalf of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_chat: Option<Chat>,
+    /// Entities (commands, links, mentions) in the caption.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caption_entities: Vec<MessageEntity>,
+    /// An audio file treated as music.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Audio>,
+    /// A video file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Video>,
+    /// A voice note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<Voice>,
+    /// An animation (a GIF or a silent H.264 video).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation: Option<Animation>,
+    /// A round video message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_note: Option<VideoNote>,
+    /// A sticker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<Sticker>,
+    /// A shared contact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact: Option<Contact>,
+    /// A shared location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<Location>,
+    /// A shared venue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub venue: Option<Venue>,
+    /// A native poll.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<Poll>,
+    /// A dice with a random value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dice: Option<Dice>,
+    /// The users that joined the chat, the bot itself included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new_chat_members: Vec<User>,
+    /// The user that left the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_chat_member: Option<User>,
+    /// Data sent by a Web App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_app_data: Option<WebAppData>,
+    /// The inline keyboard attached to the message, kept as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_markup: Option<Value>,
+    /// Every other field of the message, kept as JSON.
+    #[serde(flatten, default, skip_serializing_if = "Map::is_empty")]
+    pub extra: Map<String, Value>,
+}
+
+impl IncomingMessage {
+    /// The entities of the text that are bot commands, such as `/start`.
+    pub fn command_entities(&self) -> impl Iterator<Item = &MessageEntity> {
+        self.entities.iter().filter(|entity| entity.kind == "bot_command")
+    }
+
+    /// Whether the text holds a bot command.
+    #[must_use]
+    pub fn has_command(&self) -> bool {
+        self.command_entities().next().is_some()
+    }
 }
 
 /// A Telegram user or bot.
@@ -701,4 +872,554 @@ pub struct ChatMember {
     /// The member.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<User>,
+}
+
+/// An incoming inline query.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineQuery {
+    /// The query id to answer.
+    pub id: String,
+    /// The user who sent the query.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<User>,
+    /// The text of the query, up to 256 characters.
+    #[serde(default)]
+    pub query: String,
+    /// The offset of the results to return.
+    #[serde(default)]
+    pub offset: String,
+    /// The type of the chat the query was sent from, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_type: Option<String>,
+}
+
+/// The result of an inline query that the user chose.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenInlineResult {
+    /// The id of the chosen result.
+    pub result_id: String,
+    /// The user who chose the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<User>,
+    /// The query that was used to obtain the result.
+    #[serde(default)]
+    pub query: String,
+    /// Identifies the sent inline message, to edit it later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_message_id: Option<String>,
+}
+
+/// A request to join a chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatJoinRequest {
+    /// The chat the user wants to join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
+    /// The user who sent the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<User>,
+    /// The id of a private chat with the user, usable for 5 minutes to reach them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_chat_id: Option<i64>,
+    /// Unix time of the request.
+    #[serde(default)]
+    pub date: i64,
+    /// The user's bio, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bio: Option<String>,
+    /// The invite link the user used, kept as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invite_link: Option<Value>,
+}
+
+/// An answer of a user in a non-anonymous poll.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollAnswer {
+    /// The id of the poll.
+    pub poll_id: String,
+    /// The user who answered, absent when the voter is a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<User>,
+    /// The chat that voted anonymously.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_chat: Option<Chat>,
+    /// The zero-based indexes of the chosen options, empty when the vote was retracted.
+    #[serde(default)]
+    pub option_ids: Vec<u32>,
+}
+
+/// One answer option of a [`Poll`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollOption {
+    /// The option text.
+    #[serde(default)]
+    pub text: String,
+    /// How many users voted for the option.
+    #[serde(default)]
+    pub voter_count: u32,
+}
+
+/// A native poll.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Poll {
+    /// The poll id.
+    pub id: String,
+    /// The poll question.
+    #[serde(default)]
+    pub question: String,
+    /// The answer options.
+    #[serde(default)]
+    pub options: Vec<PollOption>,
+    /// How many users voted in total.
+    #[serde(default)]
+    pub total_voter_count: u32,
+    /// Whether the poll is closed.
+    #[serde(default)]
+    pub is_closed: bool,
+    /// Whether the poll is anonymous.
+    #[serde(default)]
+    pub is_anonymous: bool,
+    /// `regular` or `quiz`.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    /// Whether several answers are allowed.
+    #[serde(default)]
+    pub allows_multiple_answers: bool,
+    /// The zero-based index of the correct option of a quiz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correct_option_id: Option<u32>,
+    /// The text shown after a wrong answer of a quiz.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explanation: Option<String>,
+}
+
+/// An audio file treated as music.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Audio {
+    /// Identifies the file for `sendAudio` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Duration in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Performer of the audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performer: Option<String>,
+    /// Title of the audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Original file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// MIME type the sender gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// A video file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Video {
+    /// Identifies the file for `sendVideo` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Duration in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Original file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// MIME type the sender gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// A voice note.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Voice {
+    /// Identifies the file for `sendVoice` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Duration in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// MIME type the sender gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// An animation (a GIF or a silent H.264 video).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Animation {
+    /// Identifies the file for `sendAnimation` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Duration in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Original file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    /// MIME type the sender gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// A round video message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoNote {
+    /// Identifies the file for `sendVideoNote` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Width and height of the square video, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<u32>,
+    /// Duration in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// A sticker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sticker {
+    /// Identifies the file for `sendSticker` and `getFile`.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// `regular`, `mask` or `custom_emoji`.
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Whether the sticker is animated.
+    #[serde(default)]
+    pub is_animated: bool,
+    /// Whether the sticker is a video sticker.
+    #[serde(default)]
+    pub is_video: bool,
+    /// The emoji associated with the sticker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    /// The name of the sticker set it belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_name: Option<String>,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+}
+
+/// A shared phone contact.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    /// The phone number.
+    #[serde(default)]
+    pub phone_number: String,
+    /// First name.
+    #[serde(default)]
+    pub first_name: String,
+    /// Last name, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_name: Option<String>,
+    /// The contact's Telegram user id, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<i64>,
+    /// Additional data in vCard form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vcard: Option<String>,
+}
+
+/// A point on the map.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Location {
+    /// Latitude in degrees.
+    #[serde(default)]
+    pub latitude: f64,
+    /// Longitude in degrees.
+    #[serde(default)]
+    pub longitude: f64,
+    /// Radius of uncertainty in meters, 0 to 1500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_accuracy: Option<f64>,
+    /// How long, in seconds, the location can be updated after it was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_period: Option<u32>,
+    /// The direction of movement in degrees, 1 to 360.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading: Option<u32>,
+    /// The maximum distance, in meters, for proximity alerts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proximity_alert_radius: Option<u32>,
+}
+
+/// A venue.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Venue {
+    /// The venue location.
+    #[serde(default)]
+    pub location: Location,
+    /// Name of the venue.
+    #[serde(default)]
+    pub title: String,
+    /// Address of the venue.
+    #[serde(default)]
+    pub address: String,
+    /// Foursquare identifier of the venue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foursquare_id: Option<String>,
+    /// Foursquare type of the venue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foursquare_type: Option<String>,
+    /// Google Places identifier of the venue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_place_id: Option<String>,
+    /// Google Places type of the venue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_place_type: Option<String>,
+}
+
+/// A dice with a random value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dice {
+    /// The emoji the dice is based on.
+    #[serde(default)]
+    pub emoji: String,
+    /// The value of the dice.
+    #[serde(default)]
+    pub value: u32,
+}
+
+/// Data sent by a Web App.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebAppData {
+    /// The data. Treat it as untrusted input.
+    #[serde(default)]
+    pub data: String,
+    /// The text of the keyboard button that opened the Web App.
+    #[serde(default)]
+    pub button_text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> Update {
+        Update::parse(json.as_bytes()).expect("a valid update")
+    }
+
+    #[test]
+    fn inline_query_and_chosen_result() {
+        let update = parse(
+            r#"{"update_id":1,"inline_query":{"id":"q1","from":{"id":7,"is_bot":false,"first_name":"Ada"},"query":"cats","offset":"","chat_type":"sender"}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::InlineQuery);
+        assert_eq!(update.object_type(), Some("inline_query"));
+        assert_eq!(update.chat_id(), None);
+        assert!(!update.has_command());
+        let query = update.inline_query.unwrap();
+        assert_eq!(query.query, "cats");
+        assert_eq!(query.chat_type.as_deref(), Some("sender"));
+
+        let update = parse(
+            r#"{"update_id":2,"chosen_inline_result":{"result_id":"r1","from":{"id":7},"query":"cats","inline_message_id":"abc"}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::ChosenInlineResult);
+        assert_eq!(update.object_type(), Some("chosen_inline_result"));
+        assert_eq!(
+            update.chosen_inline_result.unwrap().inline_message_id.as_deref(),
+            Some("abc")
+        );
+    }
+
+    #[test]
+    fn payment_queries_stay_json() {
+        let update = parse(r#"{"update_id":3,"shipping_query":{"id":"s1","invoice_payload":"p"}}"#);
+        assert_eq!(update.kind(), UpdateKind::ShippingQuery);
+        assert_eq!(update.object_type(), Some("shipping_query"));
+        assert_eq!(update.shipping_query.unwrap()["id"], "s1");
+
+        let update = parse(r#"{"update_id":4,"pre_checkout_query":{"id":"c1","currency":"EUR","total_amount":100}}"#);
+        assert_eq!(update.kind(), UpdateKind::PreCheckoutQuery);
+        assert_eq!(update.object_type(), Some("pre_checkout_query"));
+        assert_eq!(update.pre_checkout_query.unwrap()["total_amount"], 100);
+    }
+
+    #[test]
+    fn poll_and_poll_answer() {
+        let update = parse(
+            r#"{"update_id":5,"poll":{"id":"p1","question":"Lunch?","options":[{"text":"Soup","voter_count":2},{"text":"Pizza","voter_count":1}],"total_voter_count":3,"is_closed":false,"is_anonymous":true,"type":"quiz","allows_multiple_answers":false,"correct_option_id":1,"explanation":"Because"}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::Poll);
+        assert_eq!(update.object_type(), Some("poll"));
+        let poll = update.poll.unwrap();
+        assert_eq!(poll.kind, "quiz");
+        assert_eq!(poll.options[1].text, "Pizza");
+        assert_eq!(poll.correct_option_id, Some(1));
+
+        let update = parse(
+            r#"{"update_id":6,"poll_answer":{"poll_id":"p1","user":{"id":7,"first_name":"Ada"},"option_ids":[0,2]}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::PollAnswer);
+        assert_eq!(update.object_type(), Some("poll_answer"));
+        assert_eq!(update.poll_answer.unwrap().option_ids, vec![0, 2]);
+    }
+
+    #[test]
+    fn chat_member_and_join_request_have_a_chat() {
+        let update = parse(
+            r#"{"update_id":7,"chat_member":{"chat":{"id":-100,"type":"supergroup"},"from":{"id":7},"date":1,"old_chat_member":{"status":"member"},"new_chat_member":{"status":"left"}}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::ChatMember);
+        assert_eq!(update.object_type(), Some("chat_member"));
+        assert_eq!(update.chat_id(), Some(-100));
+
+        let update = parse(
+            r#"{"update_id":8,"chat_join_request":{"chat":{"id":-200,"type":"channel"},"from":{"id":7},"user_chat_id":7,"date":1,"bio":"hi","invite_link":{"invite_link":"https://t.me/+x"}}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::ChatJoinRequest);
+        assert_eq!(update.object_type(), Some("chat_join_request"));
+        assert_eq!(update.chat_id(), Some(-200));
+        let request = update.chat_join_request.unwrap();
+        assert_eq!(request.user_chat_id, Some(7));
+        assert_eq!(request.bio.as_deref(), Some("hi"));
+        assert!(request.invite_link.is_some());
+    }
+
+    #[test]
+    fn message_media_and_service_fields() {
+        let update = parse(
+            r#"{"update_id":9,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"date":1,
+            "message_thread_id":3,"media_group_id":"g","sender_chat":{"id":-9,"type":"channel"},
+            "contact":{"phone_number":"+1","first_name":"Bob","user_id":4},
+            "location":{"latitude":1.5,"longitude":-2.5,"horizontal_accuracy":10.5},
+            "poll":{"id":"p","question":"q","options":[],"type":"regular"},
+            "dice":{"emoji":"🎲","value":6},
+            "sticker":{"file_id":"f","file_unique_id":"u","type":"regular","emoji":"😀","set_name":"s","is_animated":true},
+            "new_chat_members":[{"id":1,"first_name":"A"}],"left_chat_member":{"id":2},
+            "web_app_data":{"data":"d","button_text":"b"},"reply_markup":{"inline_keyboard":[]},
+            "forward_origin":{"type":"user"}}}"#,
+        );
+        assert_eq!(update.kind(), UpdateKind::Message);
+        assert_eq!(update.object_type(), Some("message"));
+        assert_eq!(update.chat_id(), Some(5));
+        let message = update.message.unwrap();
+        assert_eq!(message.message_thread_id, Some(3));
+        assert_eq!(message.contact.unwrap().user_id, Some(4));
+        let location = message.location.unwrap();
+        assert!((location.latitude - 1.5).abs() < f64::EPSILON);
+        assert_eq!(location.horizontal_accuracy, Some(10.5));
+        assert_eq!(message.poll.unwrap().kind, "regular");
+        assert_eq!(message.dice.unwrap().value, 6);
+        let sticker = message.sticker.unwrap();
+        assert!(sticker.is_animated);
+        assert_eq!(sticker.set_name.as_deref(), Some("s"));
+        assert_eq!(message.new_chat_members.len(), 1);
+        assert_eq!(message.left_chat_member.unwrap().id, 2);
+        assert_eq!(message.web_app_data.unwrap().button_text, "b");
+        assert!(message.reply_markup.is_some());
+        assert_eq!(message.extra["forward_origin"]["type"], "user");
+    }
+
+    #[test]
+    fn venue_and_media_files() {
+        let update = parse(
+            r#"{"update_id":10,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"date":1,
+            "venue":{"location":{"latitude":1.0,"longitude":2.0},"title":"T","address":"A","foursquare_id":"f"},
+            "audio":{"file_id":"a","duration":3,"performer":"P","title":"T"},
+            "video":{"file_id":"v","width":1,"height":2,"duration":3},
+            "voice":{"file_id":"vo","duration":3},
+            "animation":{"file_id":"an"},"video_note":{"file_id":"vn","length":240,"duration":2}}}"#,
+        );
+        let message = update.message.unwrap();
+        assert_eq!(message.venue.unwrap().foursquare_id.as_deref(), Some("f"));
+        assert_eq!(message.audio.unwrap().performer.as_deref(), Some("P"));
+        assert_eq!(message.video.unwrap().height, Some(2));
+        assert_eq!(message.voice.unwrap().duration, Some(3));
+        assert_eq!(message.animation.unwrap().file_id, "an");
+        assert_eq!(message.video_note.unwrap().length, Some(240));
+    }
+
+    #[test]
+    fn commands_are_detected() {
+        let update = parse(
+            r#"{"update_id":11,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"date":1,"text":"/start hi","entities":[{"type":"bot_command","offset":0,"length":6}]}}"#,
+        );
+        assert!(update.has_command());
+        let message = update.message.unwrap();
+        assert!(message.has_command());
+        assert_eq!(message.command_entities().count(), 1);
+
+        let update = parse(
+            r#"{"update_id":12,"message":{"message_id":1,"chat":{"id":5,"type":"private"},"date":1,"text":"hi","entities":[{"type":"bold","offset":0,"length":2}]}}"#,
+        );
+        assert!(!update.has_command());
+    }
+
+    #[test]
+    fn unknown_update_types_are_kept_in_extra() {
+        let update = parse(r#"{"update_id":5,"message_reaction":{"x":1}}"#);
+        assert_eq!(update.kind(), UpdateKind::Unknown);
+        assert_eq!(update.object_type(), Some("message_reaction"));
+        assert_eq!(update.extra["message_reaction"]["x"], 1);
+        assert_eq!(update.chat_id(), None);
+
+        let empty = parse(r#"{"update_id":6}"#);
+        assert_eq!(empty.object_type(), None);
+    }
+
+    #[test]
+    fn invalid_updates_are_still_refused() {
+        assert!(Update::parse(br#"{"message":{}}"#).is_err());
+        assert!(Update::parse(br#"{"update_id":0,"message_reaction":{}}"#).is_err());
+        assert!(Update::parse(br#"{"update_id":9,"message":{}}"#).is_err());
+    }
+
+    #[test]
+    fn extra_round_trips() {
+        let update = parse(r#"{"update_id":5,"message_reaction":{"x":1}}"#);
+        let json = serde_json::to_value(&update).unwrap();
+        assert_eq!(json["message_reaction"]["x"], 1);
+        assert_eq!(json["update_id"], 5);
+    }
 }

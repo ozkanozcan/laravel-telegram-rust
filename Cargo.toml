@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "MIT"
 authors = ["Özkan Özcan"]
-description = "OzSuite: Telegram Bot notification channel for Laravel Rust, with a framework-independent Bot API client"
+description = "OzSuite: Telegram Bot notification channel and bot SDK for Laravel Rust (multiple bots, webhooks, commands), with a framework-independent Bot API client"
 repository = "https://github.com/ozkanozcan/laravel-telegram-rust"
 readme = "README.md"
 keywords = ["laravel", "telegram", "bot", "notifications", "ozsuite"]
@@ -20,12 +20,13 @@ laravel = ["dep:laravel-rust"]
 [dependencies]
 laravel-rust = { version = "0.1", default-features = false, optional = true }
 # Same HTTP and TLS stack as laravel-rust, so applications compile one copy of each.
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["fs", "time"] }
 tracing = "0.1"
 
 [dev-dependencies]

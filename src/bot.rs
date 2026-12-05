@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::content::{Prepared, TelegramContent};
 use crate::error::{ApiError, ChannelError, Error, Result};
+use crate::media::InputFile;
 use crate::message::{ChatId, ParseMode, TelegramMessage};
 use crate::messages;
 use crate::webhook::{CallbackAnswer, WebhookConfig, WebhookError, WebhookInfo};
@@ -229,37 +231,7 @@ impl TelegramBot {
     /// [`ChannelError::MissingToken`] without a token, [`Error::Api`] when Telegram refuses the
     /// message, [`Error::Http`] when it cannot be reached.
     pub async fn send_message(&self, chat_id: impl Into<ChatId>, message: impl Into<TelegramMessage>) -> Result<Value> {
-        self.ensure_token()?;
-
-        let chat_id = chat_id.into();
-        let message = message.into();
-        let mut payload = message.payload();
-
-        payload["chat_id"] = json!(chat_id);
-
-        if payload.get("parse_mode").is_none()
-            && let Some(mode) = self.config.parse_mode
-        {
-            payload["parse_mode"] = json!(mode);
-        }
-
-        if payload.get("disable_web_page_preview").is_none() && self.config.disable_web_page_preview {
-            payload["disable_web_page_preview"] = json!(true);
-        }
-
-        if payload.get("disable_notification").is_none() && self.config.disable_notification {
-            payload["disable_notification"] = json!(true);
-        }
-
-        if self.config.logging {
-            tracing::debug!(
-                chat_id = %chat_id,
-                text = message.get_text().unwrap_or_default(),
-                "[LaravelTelegram] Sending message"
-            );
-        }
-
-        self.request("sendMessage", payload).await
+        self.send_to(chat_id, TelegramContent::Message(message.into())).await
     }
 
     /// Resolve the recipient and send, the way the notification channel does.
@@ -272,9 +244,7 @@ impl TelegramBot {
     /// [`ChannelError::MissingChatId`] when no chat can be resolved, otherwise see
     /// [`send_message`](Self::send_message).
     pub async fn deliver(&self, route: Option<&str>, message: TelegramMessage) -> Result<Value> {
-        let chat_id = self.resolve_chat_id(route, &message)?;
-
-        self.send_message(chat_id, message).await
+        self.deliver_content(route, TelegramContent::Message(message)).await
     }
 
     /// Message override, then `route`, then the configured default chat.
@@ -430,10 +400,56 @@ impl TelegramBot {
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
         self.ensure_token()?;
 
+        self.execute(method, &Body::Json(&params)).await
+    }
+
+    /// Call any Bot API method with file uploads, as `multipart/form-data`.
+    ///
+    /// Each upload is a `(field, file)` pair; refer to a field from JSON parameters with
+    /// `attach://<field>`. String parameters are sent as they are, other JSON values encoded.
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message); also a `400` [`ApiError`] when a file cannot be
+    /// read or is not an upload.
+    pub async fn request_with_files<I, S>(&self, method: &str, params: Map<String, Value>, files: I) -> Result<Value>
+    where
+        I: IntoIterator<Item = (S, InputFile)>,
+        S: Into<String>,
+    {
+        self.ensure_token()?;
+
+        let mut parts = Vec::new();
+
+        for (name, file) in files {
+            let (data, filename) = file.read().await?;
+            parts.push((name.into(), data, filename));
+        }
+
+        if parts.is_empty() {
+            return self.execute(method, &Body::Json(&Value::Object(params))).await;
+        }
+
+        self.execute(
+            method,
+            &Body::Multipart {
+                params: &params,
+                files: &parts,
+            },
+        )
+        .await
+    }
+
+    async fn execute(&self, method: &str, body: &Body<'_>) -> Result<Value> {
         let url = self.endpoint(method);
 
         for attempt in 0..=self.config.retry_times {
-            let response = self.client.post(&url).json(&params).send().await?;
+            let request = match body {
+                Body::Json(params) => self.client.post(&url).json(params),
+                Body::Multipart { params, files } => self.client.post(&url).multipart(multipart(params, files)),
+            };
+
+            let response = request.send().await?;
             let status = response.status();
             let bytes = response.bytes().await?;
             let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -479,6 +495,386 @@ impl TelegramBot {
         Err(ApiError::new(messages::MAX_RETRIES, 429).into())
     }
 
+    /// Send any message type to a chat: a [`TelegramMessage`], [`TelegramFile`](crate::TelegramFile),
+    /// [`TelegramPoll`](crate::TelegramPoll), ... Configured defaults apply to what the message did
+    /// not set: the parse mode to text and captions, link previews to text, silent delivery to
+    /// every kind but drafts. A message with [`chunk`](TelegramMessage::chunk) is sent in parts and
+    /// the results come back as an array. Local files are uploaded as `multipart/form-data`.
+    ///
+    /// # Errors
+    ///
+    /// See [`send_message`](Self::send_message); also a `400` [`ApiError`] for content refused
+    /// before sending (no file, an invalid file identifier, an unreadable file, a draft without
+    /// its identifier).
+    pub async fn send_to(&self, chat_id: impl Into<ChatId>, content: impl Into<TelegramContent>) -> Result<Value> {
+        self.ensure_token()?;
+
+        let chat_id = chat_id.into();
+        let content = content.into();
+
+        if let TelegramContent::Message(message) = &content
+            && message.should_chunk()
+        {
+            return self.send_chunked(&chat_id, &content, message).await;
+        }
+
+        let prepared = content.prepare(&self.config)?;
+
+        self.dispatch(&chat_id, prepared).await
+    }
+
+    /// Send a message to its own [`to`](TelegramMessage::to) chat, else the configured default
+    /// chat.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::MissingChatId`] without a chat, otherwise see [`send_to`](Self::send_to).
+    pub async fn send(&self, content: impl Into<TelegramContent>) -> Result<Value> {
+        let content = content.into();
+        let chat_id = self.resolve_chat(None, &content)?;
+
+        self.send_to(chat_id, content).await
+    }
+
+    /// Resolve the recipient and send any message type, the way the notification channel does.
+    /// A message whose [`send_when`](TelegramMessage::send_when) condition is false is skipped and
+    /// `Value::Null` returned.
+    ///
+    /// # Errors
+    ///
+    /// See [`resolve_chat`](Self::resolve_chat) and [`send_to`](Self::send_to).
+    pub async fn deliver_content(&self, route: Option<&str>, content: TelegramContent) -> Result<Value> {
+        if !content.can_send() {
+            return Ok(Value::Null);
+        }
+
+        let chat_id = self.resolve_chat(route, &content)?;
+
+        self.send_to(chat_id, content).await
+    }
+
+    /// The chat of any message type: its own override, then `route` (when not empty), then the
+    /// configured default chat.
+    ///
+    /// # Errors
+    ///
+    /// [`ChannelError::MissingChatId`] when none of them is set.
+    pub fn resolve_chat(&self, route: Option<&str>, content: &TelegramContent) -> Result<ChatId> {
+        content
+            .get_chat_id()
+            .filter(|chat_id| !chat_id.is_empty())
+            .cloned()
+            .or_else(|| route.map(ChatId::parse).filter(|chat_id| !chat_id.is_empty()))
+            .or_else(|| self.config.chat_id.clone().filter(|chat_id| !chat_id.is_empty()))
+            .ok_or_else(|| ChannelError::MissingChatId.into())
+    }
+
+    /// A client with the same settings and another token, for a message's `token` override.
+    ///
+    /// # Errors
+    ///
+    /// See [`new`](Self::new).
+    pub fn with_token(&self, token: impl Into<String>) -> Result<Self> {
+        let mut config = self.config.clone();
+        config.token = token.into();
+
+        Self::new(config)
+    }
+
+    /// Turn a rich message draft into a permanent message with `sendRichMessage` (`finalize`).
+    ///
+    /// # Errors
+    ///
+    /// See [`send_to`](Self::send_to).
+    pub async fn finalize_draft(
+        &self,
+        chat_id: impl Into<ChatId>,
+        draft: &crate::TelegramRichMessageDraft,
+    ) -> Result<Value> {
+        self.send_to(chat_id, draft.message().clone()).await
+    }
+
+    async fn send_chunked(
+        &self,
+        chat_id: &ChatId,
+        content: &TelegramContent,
+        message: &TelegramMessage,
+    ) -> Result<Value> {
+        let Prepared { method, mut params, .. } = content.prepare(&self.config)?;
+        let markup = params.remove("reply_markup");
+        let chunks = message.text_chunks();
+        let last = chunks.len().saturating_sub(1);
+        let mut results = Vec::with_capacity(chunks.len());
+
+        for (index, chunk) in chunks.into_iter().enumerate() {
+            let mut params = params.clone();
+            params.insert("text".into(), Value::String(chunk));
+
+            if index == last
+                && let Some(markup) = &markup
+            {
+                params.insert("reply_markup".into(), markup.clone());
+            }
+
+            let prepared = Prepared {
+                method,
+                params,
+                uploads: Vec::new(),
+            };
+
+            results.push(self.dispatch(chat_id, prepared).await?);
+
+            if index != last {
+                // Telegram rate limiting safety between chunks, as in the PHP package.
+                tokio::time::sleep(CHUNK_PAUSE).await;
+            }
+        }
+
+        Ok(Value::Array(results))
+    }
+
+    async fn dispatch(&self, chat_id: &ChatId, prepared: Prepared) -> Result<Value> {
+        let Prepared {
+            method,
+            mut params,
+            uploads,
+        } = prepared;
+
+        params.insert("chat_id".into(), json!(chat_id));
+
+        if self.config.logging {
+            let text = params.get("text").and_then(Value::as_str).unwrap_or_default();
+
+            tracing::debug!(
+                chat_id = %chat_id,
+                method,
+                text,
+                "[LaravelTelegram] Sending message"
+            );
+        }
+
+        if uploads.is_empty() {
+            return self.request(method, Value::Object(params)).await;
+        }
+
+        let files = uploads.into_iter().map(|upload| (upload.name, upload.file));
+
+        self.request_with_files(method, params, files).await
+    }
+
+    /// Show a chat action such as `typing` or `upload_photo` (`sendChatAction`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn send_chat_action(&self, chat_id: impl Into<ChatId>, action: &str) -> Result<Value> {
+        self.request("sendChatAction", json!({ "chat_id": chat_id.into(), "action": action }))
+            .await
+    }
+
+    /// Edit the text of a message (`editMessageText`), with `chat_id` and `message_id` or
+    /// `inline_message_id` in `params`.
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn edit_message_text(&self, params: Value) -> Result<Value> {
+        self.request("editMessageText", params).await
+    }
+
+    /// Edit the caption of a message (`editMessageCaption`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn edit_message_caption(&self, params: Value) -> Result<Value> {
+        self.request("editMessageCaption", params).await
+    }
+
+    /// Replace the media of a message (`editMessageMedia`). Upload a new file with
+    /// [`request_with_files`](Self::request_with_files) and `attach://` instead.
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn edit_message_media(&self, params: Value) -> Result<Value> {
+        self.request("editMessageMedia", params).await
+    }
+
+    /// Replace the inline keyboard of a message (`editMessageReplyMarkup`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn edit_message_reply_markup(&self, params: Value) -> Result<Value> {
+        self.request("editMessageReplyMarkup", params).await
+    }
+
+    /// Stop a poll (`stopPoll`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn stop_poll(&self, chat_id: impl Into<ChatId>, message_id: i64) -> Result<Value> {
+        self.request(
+            "stopPoll",
+            json!({ "chat_id": chat_id.into(), "message_id": message_id }),
+        )
+        .await
+    }
+
+    /// Delete a message (`deleteMessage`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn delete_message(&self, chat_id: impl Into<ChatId>, message_id: i64) -> Result<Value> {
+        self.request(
+            "deleteMessage",
+            json!({ "chat_id": chat_id.into(), "message_id": message_id }),
+        )
+        .await
+    }
+
+    /// Delete several messages of one chat (`deleteMessages`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn delete_messages(&self, chat_id: impl Into<ChatId>, message_ids: &[i64]) -> Result<Value> {
+        self.request(
+            "deleteMessages",
+            json!({ "chat_id": chat_id.into(), "message_ids": message_ids }),
+        )
+        .await
+    }
+
+    /// Forward a message (`forwardMessage`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn forward_message(
+        &self,
+        chat_id: impl Into<ChatId>,
+        from_chat_id: impl Into<ChatId>,
+        message_id: i64,
+    ) -> Result<Value> {
+        self.request(
+            "forwardMessage",
+            json!({ "chat_id": chat_id.into(), "from_chat_id": from_chat_id.into(), "message_id": message_id }),
+        )
+        .await
+    }
+
+    /// Copy a message without a link to the original (`copyMessage`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn copy_message(
+        &self,
+        chat_id: impl Into<ChatId>,
+        from_chat_id: impl Into<ChatId>,
+        message_id: i64,
+    ) -> Result<Value> {
+        self.request(
+            "copyMessage",
+            json!({ "chat_id": chat_id.into(), "from_chat_id": from_chat_id.into(), "message_id": message_id }),
+        )
+        .await
+    }
+
+    /// Information about a chat (`getChat`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn get_chat(&self, chat_id: impl Into<ChatId>) -> Result<Value> {
+        self.request("getChat", json!({ "chat_id": chat_id.into() })).await
+    }
+
+    /// A member of a chat (`getChatMember`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn get_chat_member(&self, chat_id: impl Into<ChatId>, user_id: i64) -> Result<Value> {
+        self.request(
+            "getChatMember",
+            json!({ "chat_id": chat_id.into(), "user_id": user_id }),
+        )
+        .await
+    }
+
+    /// Set the command list users see in the menu (`setMyCommands`), for example
+    /// [`CommandBus::bot_commands`](crate::commands::CommandBus::bot_commands).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn set_my_commands(&self, commands: Vec<Value>) -> Result<Value> {
+        self.request("setMyCommands", json!({ "commands": commands })).await
+    }
+
+    /// The command list users see (`getMyCommands`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn get_my_commands(&self) -> Result<Value> {
+        self.request("getMyCommands", json!({})).await
+    }
+
+    /// Remove the command list (`deleteMyCommands`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request).
+    pub async fn delete_my_commands(&self) -> Result<Value> {
+        self.request("deleteMyCommands", json!({})).await
+    }
+
+    /// Information about a file and its download path (`getFile`).
+    ///
+    /// # Errors
+    ///
+    /// See [`request`](Self::request); also an [`ApiError`] with code `0` for an unexpected result.
+    pub async fn get_file(&self, file_id: &str) -> Result<FileInfo> {
+        let result = self.request("getFile", json!({ "file_id": file_id })).await?;
+
+        serde_json::from_value(result)
+            .map_err(|error| ApiError::new(format!("Unexpected getFile result: {error}"), 0).into())
+    }
+
+    /// Download a file by its `file_id` (`downloadFile`, returning the bytes instead of writing
+    /// them to disk).
+    ///
+    /// # Errors
+    ///
+    /// See [`get_file`](Self::get_file); an [`ApiError`] with the HTTP status when the download
+    /// fails.
+    pub async fn download_file(&self, file_id: &str) -> Result<Vec<u8>> {
+        let file = self.get_file(file_id).await?;
+        let path = file
+            .file_path
+            .ok_or_else(|| ApiError::new("Telegram returned no file_path for the file.", 0))?;
+
+        let url = format!("{}/file/bot{}/{path}", self.server(), self.config.token);
+        let response = self.client.get(&url).send().await?;
+        let status = response.status();
+
+        if !status.is_success() {
+            return Err(ApiError::new(
+                format!("Could not download the file ({status})."),
+                i64::from(status.as_u16()),
+            )
+            .into());
+        }
+
+        Ok(response.bytes().await?.to_vec())
+    }
+
     async fn send_media(
         &self,
         method: &str,
@@ -503,11 +899,15 @@ impl TelegramBot {
     /// contains the bot token, so never log it.
     #[must_use]
     pub fn endpoint(&self, method: &str) -> String {
+        format!("{}/bot{}/{method}", self.server(), self.config.token)
+    }
+
+    /// The Bot API server root, without `/bot` and the token.
+    fn server(&self) -> &str {
         let base = self.config.api_url.trim().trim_end_matches('/');
         let base = base.strip_suffix("/bot").unwrap_or(base).trim_end_matches('/');
-        let base = if base.is_empty() { PUBLIC_SERVER } else { base };
 
-        format!("{base}/bot{}/{method}", self.config.token)
+        if base.is_empty() { PUBLIC_SERVER } else { base }
     }
 
     /// Remove the bot token, raw or percent-encoded, from text that may end up in an error.
@@ -529,6 +929,58 @@ impl TelegramBot {
 
         Ok(())
     }
+}
+
+/// The pause between the parts of a chunked message.
+const CHUNK_PAUSE: Duration = Duration::from_secs(1);
+
+/// A request body, rebuilt for every attempt.
+enum Body<'a> {
+    Json(&'a Value),
+    Multipart {
+        params: &'a Map<String, Value>,
+        files: &'a [(String, Vec<u8>, String)],
+    },
+}
+
+/// The `multipart/form-data` form: strings as they are, other values JSON-encoded, then files.
+fn multipart(params: &Map<String, Value>, files: &[(String, Vec<u8>, String)]) -> reqwest::multipart::Form {
+    let mut form = reqwest::multipart::Form::new();
+
+    for (name, value) in params {
+        let text = match value {
+            Value::Null => continue,
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+
+        form = form.text(name.clone(), text);
+    }
+
+    for (name, data, filename) in files {
+        form = form.part(
+            name.clone(),
+            reqwest::multipart::Part::bytes(data.clone()).file_name(filename.clone()),
+        );
+    }
+
+    form
+}
+
+/// A file ready to download, from `getFile`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileInfo {
+    /// The file's identifier.
+    pub file_id: String,
+    /// Stable across bots; cannot be used to download.
+    #[serde(default)]
+    pub file_unique_id: String,
+    /// Size in bytes, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
+    /// The path to download the file from, valid for at least an hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
 }
 
 /// A request refused before calling Telegram, reported the way Telegram reports a bad request.

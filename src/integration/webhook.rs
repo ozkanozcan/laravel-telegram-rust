@@ -3,6 +3,9 @@ use std::fmt;
 use ::laravel::config::Section;
 use ::laravel::http::{IntoResponse, Request, Response, StatusCode, header};
 
+use super::config::TelegramBotsConfig;
+use super::events::TelegramUpdateReceived;
+use crate::manager::BotsManager;
 use crate::webhook::{SECRET_TOKEN_HEADER, Update, WebhookError, WebhookVerifier};
 
 /// The webhook configuration section, read from the environment.
@@ -85,6 +88,71 @@ impl TelegramWebhook {
             .unwrap_or_default();
 
         Self::new(secret)
+    }
+
+    /// A handler using the webhook secret of a named bot: `TELEGRAM_WEBHOOK_SECRET` for the
+    /// default bot, `TELEGRAM_<NAME>_WEBHOOK_SECRET` for the others. An unknown bot has no secret,
+    /// so every request is refused with `500`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when called outside the application's context, like `laravel::config()`.
+    #[must_use]
+    pub fn for_bot(name: &str) -> Self {
+        let config = ::laravel::config();
+        let webhook = config.get::<TelegramWebhookConfig>();
+        let secret = match config.get::<TelegramBotsConfig>() {
+            Some(bots) => bots.webhook_secret(name, webhook),
+            None => webhook.map(|webhook| webhook.secret.clone()),
+        };
+
+        Self::new(secret.unwrap_or_default())
+    }
+
+    /// A ready route handler for every bot, with the secret check, the bot's commands and the
+    /// [`TelegramUpdateReceived`] event (`commandsHandler(true)` in a webhook controller).
+    ///
+    /// Mount it with a `{bot}` parameter, outside the `web` group:
+    ///
+    /// ```ignore
+    /// // src/routes/api.rs
+    /// route.post("/telegram/{bot}/webhook", laravel_telegram::TelegramWebhook::route);
+    /// ```
+    ///
+    /// Without a `{bot}` parameter the default bot is used. On top of [`handle`](Self::handle)'s
+    /// answers it answers `404` for an unknown bot. A failing command or event listener answers
+    /// `500`, so Telegram delivers the update again.
+    pub async fn route(request: Request) -> Response {
+        let bots = match ::laravel::resolve::<BotsManager>().await {
+            Ok(bots) => bots,
+            Err(error) => {
+                tracing::error!(error = %error, "[LaravelTelegram] BotsManager is not available");
+
+                return (StatusCode::INTERNAL_SERVER_ERROR, "telegram is not configured").into_response();
+            }
+        };
+
+        let name = request
+            .route("bot")
+            .map_or_else(|| bots.default_name().to_owned(), str::to_owned);
+
+        let Ok(verifier) = bots.verifier(&name) else {
+            return (StatusCode::NOT_FOUND, "unknown bot").into_response();
+        };
+
+        Self { verifier }
+            .handle(&request, async |update: Update| {
+                bots.process_update(&name, &update)
+                    .await
+                    .map_err(|error| ::laravel::abort_with(500, error.to_string()))?;
+
+                ::laravel::event::dispatch(TelegramUpdateReceived {
+                    bot: name.clone(),
+                    update,
+                })
+                .await
+            })
+            .await
     }
 
     /// A handler with the given secret token.

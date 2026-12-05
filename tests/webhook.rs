@@ -45,6 +45,9 @@ fn kind_from_str(kind: &str) -> UpdateKind {
         "edited_channel_post" => UpdateKind::EditedChannelPost,
         "callback_query" => UpdateKind::CallbackQuery,
         "my_chat_member" => UpdateKind::MyChatMember,
+        "poll" => UpdateKind::Poll,
+        "inline_query" => UpdateKind::InlineQuery,
+        "chat_join_request" => UpdateKind::ChatJoinRequest,
         _ => UpdateKind::Unknown,
     }
 }

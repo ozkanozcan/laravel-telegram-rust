@@ -1,18 +1,27 @@
 use ::laravel::notification;
 
+use super::events::TelegramNotificationFailed;
 use crate::bot::TelegramBot;
-use crate::message::TelegramMessage;
-
-/// Telegram's limit for the text of one message.
-const MAX_TEXT_CHARS: usize = 4096;
+use crate::content::TelegramContent;
+use crate::manager::BotsManager;
 
 /// The `telegram` notification channel.
 ///
-/// A notification builds a [`TelegramMessage`] with `#[via(Telegram)]`, and the notifiable
-/// implements `Receives<Telegram>` to return its chat. The chat is the message's own
-/// [`to`](TelegramMessage::to) override first, then the notifiable's route, then the configured
-/// `TELEGRAM_CHAT_ID`. Return `Some(Telegram::DEFAULT_ROUTE.to_owned())` from `route` to use the
-/// configured chat, or `None` to skip Telegram for that notifiable.
+/// A notification builds any message type with `#[via(Telegram)]` (a [`TelegramMessage`],
+/// [`TelegramFile`], [`TelegramPoll`], ... which convert into [`TelegramContent`]), and the
+/// notifiable implements `Receives<Telegram>` to return its chat. The chat is the message's own
+/// `to` override first, then the notifiable's route, then the configured `TELEGRAM_CHAT_ID`.
+/// Return `Some(Telegram::DEFAULT_ROUTE.to_owned())` from `route` to use the configured chat, or
+/// `None` to skip Telegram for that notifiable.
+///
+/// A message with `.bot(name)` goes through that bot of the [`BotsManager`], one with
+/// `.token(..)` through a client with that token. A message whose `send_when` condition is false
+/// is skipped. When sending fails, [`TelegramNotificationFailed`] is dispatched and the error
+/// returned.
+///
+/// [`TelegramMessage`]: crate::TelegramMessage
+/// [`TelegramFile`]: crate::TelegramFile
+/// [`TelegramPoll`]: crate::TelegramPoll
 #[derive(Debug, Clone, Copy)]
 pub struct Telegram;
 
@@ -23,28 +32,45 @@ impl Telegram {
 
 #[notification::channel(name = "telegram")]
 impl Telegram {
-    async fn send(route: String, message: TelegramMessage) -> ::laravel::Result<()> {
-        let bot = ::laravel::resolve::<TelegramBot>().await?;
+    async fn send(route: String, message: TelegramContent) -> ::laravel::Result<()> {
+        if !message.can_send() {
+            return Ok(());
+        }
 
-        bot.deliver(Some(&route), message).await?;
+        let bot = if message.get_bot().is_none() && message.get_token().is_none() {
+            (*::laravel::resolve::<TelegramBot>().await?).clone()
+        } else {
+            ::laravel::resolve::<BotsManager>().await?.bot_for(&message)?
+        };
+
+        let to = bot.resolve_chat(Some(&route), &message).ok();
+        let failed = TelegramNotificationFailed {
+            bot: message.get_bot().map(str::to_owned),
+            to: to.as_ref().map(ToString::to_string),
+            method: message.method(),
+            request: message.payload(),
+            error: String::new(),
+            code: None,
+        };
+
+        if let Err(error) = bot.deliver_content(Some(&route), message).await {
+            let event = TelegramNotificationFailed {
+                error: error.to_string(),
+                code: error.telegram_error_code(),
+                ..failed
+            };
+
+            if let Err(dispatch) = ::laravel::event::dispatch(event).await {
+                tracing::error!(error = %dispatch, "[LaravelTelegram] A TelegramNotificationFailed listener failed");
+            }
+
+            return Err(error.into());
+        }
 
         Ok(())
     }
 
-    fn check(message: &TelegramMessage) -> ::laravel::Result<()> {
-        let text = message.get_text().unwrap_or_default();
-
-        if text.is_empty() {
-            return Err(::laravel::abort_with(500, "a Telegram message needs text"));
-        }
-
-        if text.chars().count() > MAX_TEXT_CHARS {
-            return Err(::laravel::abort_with(
-                500,
-                "a Telegram message holds at most 4,096 characters",
-            ));
-        }
-
-        Ok(())
+    fn check(message: &TelegramContent) -> ::laravel::Result<()> {
+        message.check().map_err(|problem| ::laravel::abort_with(500, problem))
     }
 }
