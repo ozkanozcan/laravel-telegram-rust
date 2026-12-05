@@ -17,7 +17,7 @@ It ports three PHP packages:
 The [feature tables](#php-feature-map) map both PHP packages to this crate, and [Not ported](#not-ported) lists what
 is left out and why.
 
-> **Beta notice.** Laravel Rust (`laravel-rust` 0.1.x) is in beta and its API may change before 1.0. All framework
+> **Beta notice.** Laravel Rust (`laravel-rust` 0.1.x and 0.2.x) is in beta and its API may change before 1.0. All framework
 > code in this crate lives in the `integration` module behind the `laravel` feature, so a framework change only
 > touches that layer. The core client, message builders, bot manager and commands do not depend on the framework.
 
