@@ -4,6 +4,60 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/) (0.x releases may change the API between minor versions).
 
+## [0.2.0] - 2026-12-05
+
+Completes the port of `laravel-notification-channels/telegram` and `irazasyed/telegram-bot-sdk`.
+
+### Added
+
+- Message types: `TelegramFile` (document, photo, audio, video, animation, voice, video note, sticker, live photo;
+  URL, `file_id` or upload), `TelegramMediaGroup`, `TelegramLocation`, `TelegramVenue`, `TelegramContact`,
+  `TelegramPoll` (polls and quizzes), `TelegramDice`, `TelegramRichMessage` and `TelegramRichMessageDraft`, with
+  `FileType` and `InputFile`. `TelegramContent` holds any of them.
+- File uploads as `multipart/form-data`, also in media groups (`attach://fileN`), with retries on HTTP 429.
+- Shared options on every message type: `bot`, `token`, `disable_notification`, `protect_content`,
+  `message_thread_id`, `direct_messages_topic_id`, `business_connection_id`, `allow_paid_broadcast`,
+  `message_effect_id`, `reply_parameters`, `suggested_post_parameters`, ephemeral message parameters, `options`,
+  `send_when`, `can_send`, `get_payload_value`.
+- Keyboards: `button_with_callback`, `button_with_web_app`, `disabled_button`, `columns`, button styles and custom
+  emoji icons, reply keyboards (`keyboard`, `keyboard_button`, `KeyboardButton`), `keyboard_markup`, `force_reply`.
+- `TelegramMessage`: `line`, `line_if`, `escaped_line`, `escape_markdown`, `escape_legacy_markdown`, `entities`,
+  `link_preview_options`, `normal`, and `chunk` to split long text (`chunk_text`).
+- `TelegramBot`: `send_to`, `send`, `deliver_content` and `resolve_chat` for any message type, `request_with_files`,
+  `with_token`, `finalize_draft`, `send_chat_action`, the `edit_message_*` methods, `stop_poll`, `delete_message`,
+  `delete_messages`, `forward_message`, `copy_message`, `get_chat`, `get_chat_member`, `get_file`, `download_file`,
+  `set_my_commands`, `get_my_commands`, `delete_my_commands`.
+- Long polling: `TelegramUpdates` and `TelegramBot::get_updates`, `poll_updates` and `commands_handler`.
+- `BotsManager` with `BotSettings`: several named bots with a default, per-bot webhook secret, URL, allowed updates
+  and commands; `bot_for` and `deliver` pick a message's bot or token.
+- The `commands` module: the `Command` trait, the `command(..)` builder, `CommandBus` (aliases, argument patterns
+  such as `{name} {age?: \d+}`, several commands per message, UTF-16 entity offsets), `CommandContext` (`reply`,
+  `reply_with`, `trigger`), the built-in `HelpCommand` and `CommandRegistry` with global commands, shared commands and
+  command groups.
+- Update model: `inline_query`, `chosen_inline_result`, `shipping_query`, `pre_checkout_query`, `poll`,
+  `poll_answer`, `chat_member` and `chat_join_request` updates; media, contact, location, venue, poll, dice, member
+  and Web App data fields on messages; `extra` keeps every unmodelled field; `Update::object_type` and `has_command`.
+- Laravel Rust: the `TelegramBotsConfig` section (`TELEGRAM_DEFAULT_BOT`, `TELEGRAM_BOTS`, `TELEGRAM_<NAME>_*`,
+  `TELEGRAM_WEBHOOK_URL`, `TELEGRAM_ALLOWED_UPDATES`, `TELEGRAM_COMMANDS`) and the `BotsManager` singleton; the channel
+  sends every message type, honours `send_when`, `bot` and `token`, and dispatches `TelegramNotificationFailed` on
+  failure; `TelegramRoute` for on-demand notifications; `TelegramWebhook::route` (one route for every bot, per-bot
+  secret check, commands, `TelegramUpdateReceived` event, `404` for unknown bots) and `TelegramWebhook::for_bot`;
+  the `telegram:webhook` (`--setup`, `--remove`, `--info`, `--all`) and `telegram:poll` commands.
+- Tests for every new message type, uploads, several bots, per-bot webhook secrets, command parsing, `/help` and long
+  polling; new webhook fixtures.
+
+### Changed
+
+- The `telegram` channel's message type is `TelegramContent` instead of `TelegramMessage`. Notifications returning a
+  `TelegramMessage` keep compiling and messages queued by 0.1 still deserialize; in tests
+  `sent.message::<Telegram>()` returns `&TelegramContent` (with `get_text`, `get_chat_id`, `get_inline_keyboard`,
+  `payload`, `as_message`, and equality with `TelegramMessage`).
+- `InlineButton` has a new `extra` field for the other `InlineKeyboardButton` fields and implements `Default`; struct
+  literals need `..Default::default()`.
+- The configured parse mode also applies to file and media group captions.
+- `fixtures/webhook-updates.json`: the former `unknown` case (a poll) is now `poll`; `unknown` is a
+  `message_reaction` update.
+
 ## [0.1.4] - 2026-12-02
 
 ### Added
