@@ -324,6 +324,10 @@ bot.edit_message_text(serde_json::json!({ "chat_id": 42, "message_id": 7, "text"
 bot.delete_message(42, 7).await?;
 let bytes = bot.download_file("BQACAgIAAxkBAAI...").await?;
 let anything = bot.request("getChatAdministrators", serde_json::json!({ "chat_id": 42 })).await?;
+
+// The whole answer, not only `result`: `ok`, `description`, `error_code`, `parameters`.
+let answer = bot.request_raw("setWebhook", serde_json::json!({ "url": "https://example.com/hook" })).await?;
+println!("{}", serde_json::to_string_pretty(&answer)?);
 ```
 
 | Method | Bot API |
@@ -338,12 +342,29 @@ let anything = bot.request("getChatAdministrators", serde_json::json!({ "chat_id
 | `get_updates`, `poll_updates`, `commands_handler` | Long polling (see [Long polling](#long-polling)). |
 | `set_webhook`, `delete_webhook`, `get_webhook_info`, `answer_callback_query` | Webhooks. |
 | `finalize_draft` | `sendRichMessage` from a draft. |
-| `request(method, json)` / `request_with_files(method, params, files)` | Any other method, with or without uploads. |
+| `request(method, json)` / `request_with_files(method, params, files)` | Any other method, with or without uploads. They return the `result` field. |
+| `request_raw(method, json)` | Any other method, returning the whole answer as an `ApiResponse` (see below). |
 
 Errors are typed: `Error::Api(ApiError)` with `code()`, `description()`, `is_rate_limit()`, `is_bot_blocked()` and
 `is_bad_request()`; `Error::Channel(ChannelError)` for a missing token or chat id; `Error::Http` for transport
 failures. HTTP 429 answers are retried up to `retry_times`. Content refused before sending (an invalid file
 identifier, a draft without its id, ...) is a `400` `ApiError`, the way Telegram would report it.
+
+#### The whole answer: `request_raw`
+
+`request` returns the `result` of Telegram's answer. When you need the rest of the envelope (`ok`, `description`,
+`error_code`, `parameters`), for example to print what `setWebhook` answered, call `request_raw`, which returns an
+`ApiResponse` with those fields, `extra` for fields it does not model, and the HTTP `status`. It serializes back to
+the envelope Telegram sent.
+
+- Telegram's refusals are data, not errors: an answer with `ok: false` is `Ok(response)`. Check `response.ok`, or
+  call `response.into_result()` to get the `result` or the same `ApiError` that `request` would have returned.
+- It is an `Err` when there is no Telegram answer to read: a missing token (`ChannelError`), a transport failure
+  (`Error::Http`), or an HTTP answer that is not an envelope, such as a proxy's error page (`ApiError` with the HTTP
+  status).
+- The retry policy is `request`'s: HTTP 429 answers are retried up to `retry_times`; when the retries run out the last
+  answer (`ok: false`, `error_code` 429, `retry_after()`) is returned.
+- The bot token is stripped from `description`. `request` itself is unchanged.
 
 ## Several bots
 
@@ -460,6 +481,60 @@ The handler answers:
 Telegram delivers an update again after a `500`, so make the callback idempotent (`update.update_id`
 is unique). `TelegramWebhook::new(secret)` takes the secret directly instead of reading the
 configuration.
+
+#### Changing the answers
+
+The table above is the default. Three opt-in settings change what Telegram is told, for applications that want a
+different contract (for example a `403` for a wrong secret and a `200` whenever the secret is right):
+
+```rust
+use laravel::prelude::*;
+use laravel_telegram::{TelegramWebhook, Update};
+use serde_json::json;
+
+pub async fn telegram(request: Request) -> Response {
+    TelegramWebhook::from_config()
+        .invalid_secret_status(403)                          // default 401
+        .invalid_secret_json(json!({ "message": "Forbidden" })) // default: the text "unauthorized"
+        .acknowledge_failures(true)                          // default false
+        .ok_json(json!({ "ok": true }))                      // default: an empty 200
+        .handle(&request, on_update)
+        .await
+}
+```
+
+| Setting | Effect |
+| --- | --- |
+| `invalid_secret_status(code)` | The status for a missing or wrong secret token. Only `400` to `599` are accepted. An unconfigured secret stays `500`. |
+| `invalid_secret_json(value)` | The JSON body of that answer. |
+| `acknowledge_failures(true)` | Once the secret is right, answer `200` whatever happens next. A callback that returns an error, a body over the limit and a body that is not an update are logged with `tracing` and not retried by Telegram. A wrong secret, a wrong method and an unconfigured secret are still refused. A panicking callback is not caught. |
+| `ok_json(value)` | The JSON body of every `200` answer. |
+
+The logs name the update id and the error, never the secret token or the bot token.
+
+#### Checking the secret before the body is parsed
+
+`handle` takes a `Request`, and Laravel Rust reads and parses a JSON body before your handler runs. A body that is
+not JSON therefore gets the framework's `400` before the secret can be checked, and a caller without the secret can
+tell a malformed body from a refused one. When the secret must be checked first (or when `acknowledge_failures` must
+also cover malformed JSON), take the method, the headers and the raw body and call `handle_raw`, which parses
+nothing until the secret is verified:
+
+```rust
+use axum::body::Bytes;
+use laravel::http::{HeaderMap, Method};
+
+pub async fn telegram(method: Method, headers: HeaderMap, body: Bytes) -> Response {
+    TelegramWebhook::from_config()
+        .invalid_secret_status(403)
+        .acknowledge_failures(true)
+        .handle_raw(&method, &headers, &body, on_update)
+        .await
+}
+```
+
+`axum::body::Bytes` is the framework's body extractor (add `axum` to your dependencies); `String` works too when the
+body is UTF-8. The checks run in this order: method, secret token, body size, update JSON.
 
 ### 3. Register the webhook
 

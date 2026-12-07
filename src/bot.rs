@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::api_response::ApiResponse;
 use crate::content::{Prepared, TelegramContent};
 use crate::error::{ApiError, ChannelError, Error, Result};
 use crate::media::InputFile;
@@ -403,6 +404,36 @@ impl TelegramBot {
         self.execute(method, &Body::Json(&params)).await
     }
 
+    /// Call any Bot API method with a JSON body and get the whole Telegram answer, not only its
+    /// `result` (`request`, but with the envelope).
+    ///
+    /// Use it when `ok`, `description`, `error_code` or `parameters` matter, for example to show
+    /// what `setWebhook` answered. [`request`](Self::request) is unchanged.
+    ///
+    /// Telegram's refusals are data here: an answer with `ok: false` is `Ok`, so check
+    /// [`ApiResponse::ok`] or turn it into an error with [`ApiResponse::into_result`]. The rate
+    /// limit policy is the same as `request`: HTTP 429 answers are retried up to `retry_times`, and
+    /// when the retries run out the last answer (`ok: false`, `error_code` 429) is returned.
+    ///
+    /// # Errors
+    ///
+    /// A missing token ([`ChannelError::MissingToken`]), a transport failure ([`Error::Http`]), or
+    /// an HTTP answer that is not a Bot API envelope (no JSON object with a boolean `ok`, for
+    /// example an error page from a proxy), which is an [`ApiError`] carrying the HTTP status.
+    pub async fn request_raw(&self, method: &str, params: Value) -> Result<ApiResponse> {
+        self.ensure_token()?;
+
+        let reply = self.exchange(method, &Body::Json(&params)).await?;
+
+        let Some(mut response) = ApiResponse::from_body(&reply.body, reply.status) else {
+            return Err(ApiError::new(messages::UNKNOWN_API_ERROR, reply.code).into());
+        };
+
+        response.description = response.description.map(|text| self.redact(&text));
+
+        Ok(response)
+    }
+
     /// Call any Bot API method with file uploads, as `multipart/form-data`.
     ///
     /// Each upload is a `(field, file)` pair; refer to a field from JSON parameters with
@@ -441,6 +472,30 @@ impl TelegramBot {
     }
 
     async fn execute(&self, method: &str, body: &Body<'_>) -> Result<Value> {
+        let reply = self.exchange(method, body).await?;
+
+        if reply.success {
+            return Ok(reply.body.get("result").cloned().unwrap_or(reply.body));
+        }
+
+        let description = self.redact(
+            reply
+                .body
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or(messages::UNKNOWN_API_ERROR),
+        );
+        let mut error = ApiError::new(description, reply.code);
+
+        if let Some(seconds) = reply.retry_after {
+            error = error.with_retry_after(seconds);
+        }
+
+        Err(error.into())
+    }
+
+    /// One call with the 429 retry policy; the last answer is returned whatever it says.
+    async fn exchange(&self, method: &str, body: &Body<'_>) -> Result<Reply> {
         let url = self.endpoint(method);
 
         for attempt in 0..=self.config.retry_times {
@@ -454,22 +509,14 @@ impl TelegramBot {
             let bytes = response.bytes().await?;
             let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
 
-            if status.is_success() && body.get("ok").and_then(Value::as_bool).unwrap_or(false) {
-                return Ok(body.get("result").cloned().unwrap_or(body));
-            }
-
+            let success = status.is_success() && body.get("ok").and_then(Value::as_bool).unwrap_or(false);
             let code = body
                 .get("error_code")
                 .and_then(Value::as_i64)
                 .unwrap_or_else(|| i64::from(status.as_u16()));
-            let description = self.redact(
-                body.get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or(messages::UNKNOWN_API_ERROR),
-            );
             let retry_after = body.pointer("/parameters/retry_after").and_then(Value::as_u64);
 
-            if code == 429 && attempt < self.config.retry_times {
+            if !success && code == 429 && attempt < self.config.retry_times {
                 let wait = retry_after.map_or(self.config.retry_sleep, Duration::from_secs);
 
                 tracing::debug!(
@@ -483,13 +530,13 @@ impl TelegramBot {
                 continue;
             }
 
-            let mut error = ApiError::new(description, code);
-
-            if let Some(seconds) = retry_after {
-                error = error.with_retry_after(seconds);
-            }
-
-            return Err(error.into());
+            return Ok(Reply {
+                status: status.as_u16(),
+                body,
+                success,
+                code,
+                retry_after,
+            });
         }
 
         Err(ApiError::new(messages::MAX_RETRIES, 429).into())
@@ -935,6 +982,15 @@ impl TelegramBot {
 const CHUNK_PAUSE: Duration = Duration::from_secs(1);
 
 /// A request body, rebuilt for every attempt.
+/// One answer of Telegram, after the retries.
+struct Reply {
+    status: u16,
+    body: Value,
+    success: bool,
+    code: i64,
+    retry_after: Option<u64>,
+}
+
 enum Body<'a> {
     Json(&'a Value),
     Multipart {

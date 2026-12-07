@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/) (0.x releases may change the API between minor versions).
 
+## [0.2.2] - 2026-12-07
+
+Additive; the defaults of every existing method and handler are unchanged.
+
+### Added
+
+- `TelegramBot::request_raw(method, json)` returns the whole Bot API answer as the new `ApiResponse` (`ok`, `result`,
+  `description`, `error_code`, `parameters`, `extra`, and the HTTP `status`) instead of only `result`. An answer with
+  `ok: false` is `Ok(response)` (`ApiResponse::into_result` turns it into the usual `ApiError`); a missing token, a
+  transport failure and an HTTP answer that is not an envelope are `Err`. HTTP 429 answers follow the configured
+  retries; when they run out the last answer is returned. `request` and `request_with_files` are unchanged.
+- `TelegramWebhook` answer settings, all off by default: `invalid_secret_status(code)` and `invalid_secret_json(body)`
+  for a missing or wrong secret token (default `401`, plain text `unauthorized`), `acknowledge_failures(true)` to
+  answer `200` once the secret is right whatever happens next (a failing callback, a body over the limit or a body
+  that is not an update are logged with `tracing`, not retried by Telegram), and `ok_json(body)` for the body of `200`
+  answers.
+- `TelegramWebhook::handle_raw(method, headers, body, callback)`: `handle` for a handler that takes the method, the
+  headers and the raw body instead of a `Request`.
+
+### Fixed
+
+- The secret token is now checked before the body is parsed when the handler uses `handle_raw`. `handle` could not:
+  Laravel Rust parses a JSON body while extracting the `Request`, so a malformed body got the framework's `400` before
+  the secret was looked at, which told a caller without the secret that its body was the problem. `WebhookVerifier`
+  always checked the method, the secret, the size and the JSON in this order; the framework's extractor was ahead of
+  it. Use `handle_raw` where the order matters. This is a security hardening, not a behaviour change of `handle`.
+
 ## [0.2.1] - 2026-12-05
 
 ### Changed

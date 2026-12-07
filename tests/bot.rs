@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use laravel_telegram::{ApiError, BotConfig, ChannelError, ChatId, Error, ParseMode, TelegramBot, TelegramMessage};
+use laravel_telegram::{
+    ApiError, ApiResponse, BotConfig, ChannelError, ChatId, Error, ParseMode, TelegramBot, TelegramMessage,
+};
 use serde_json::{Map, Value, json};
 use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -495,4 +497,210 @@ async fn api_url_without_the_bot_suffix_still_reaches_the_token_path() {
 
     assert_eq!(bot.get_me().await.unwrap().id, 1);
     assert_eq!(BotConfig::default().api_url, "https://api.telegram.org/bot");
+}
+
+#[tokio::test]
+async fn request_raw_returns_the_whole_envelope() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/setWebhook")))
+        .and(body_json(json!({ "url": "https://example.com/hook" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true,
+            "result": true,
+            "description": "Webhook was set",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let response = bot(&server)
+        .request_raw("setWebhook", json!({ "url": "https://example.com/hook" }))
+        .await
+        .unwrap();
+
+    assert!(response.ok);
+    assert_eq!(response.result, Some(json!(true)));
+    assert_eq!(response.description.as_deref(), Some("Webhook was set"));
+    assert_eq!(response.status, 200);
+    assert_eq!(response.error_code, None);
+    assert_eq!(
+        serde_json::to_value(&response).unwrap(),
+        json!({ "ok": true, "result": true, "description": "Webhook was set" })
+    );
+    assert_eq!(response.into_result().unwrap(), json!(true));
+}
+
+#[tokio::test]
+async fn request_raw_keeps_the_telegram_refusal_as_data() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "ok": false,
+            "error_code": 400,
+            "description": "Bad Request: bad webhook: HTTPS url must be provided for webhook",
+            "parameters": { "migrate_to_chat_id": -100 },
+        })))
+        .mount(&server)
+        .await;
+
+    let bot = TelegramBot::new(config(&server).retry(3, Duration::ZERO)).unwrap();
+    let response = bot
+        .request_raw("setWebhook", json!({ "url": "http://x" }))
+        .await
+        .unwrap();
+
+    assert!(!response.ok);
+    assert_eq!(response.status, 400);
+    assert_eq!(response.error_code, Some(400));
+    assert_eq!(response.parameters, Some(json!({ "migrate_to_chat_id": -100 })));
+    assert_eq!(response.result, None);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "400 is not retried");
+
+    let error = response.into_result().unwrap_err();
+
+    assert!(matches!(error, Error::Api(ref api) if api.is_bad_request()));
+    assert!(error.to_string().contains("HTTPS url must be provided"));
+
+    // `request` is unchanged: the same answer is an error there.
+    let error = bot
+        .request("setWebhook", json!({ "url": "http://x" }))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.telegram_error_code(), Some(400));
+}
+
+#[tokio::test]
+async fn request_raw_retries_rate_limits_like_request() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).set_body_json(json!({
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests: retry after 0",
+            "parameters": { "retry_after": 0 },
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .respond_with(ok(json!({ "message_id": 9 })))
+        .mount(&server)
+        .await;
+
+    let bot = TelegramBot::new(config(&server).retry(3, Duration::ZERO)).unwrap();
+    let response = bot.request_raw("sendMessage", json!({ "chat_id": 1 })).await.unwrap();
+
+    assert!(response.ok);
+    assert_eq!(response.result.unwrap()["message_id"], 9);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn request_raw_returns_the_last_rate_limit_answer_when_retries_run_out() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(429).set_body_json(json!({
+            "ok": false,
+            "error_code": 429,
+            "description": "Too Many Requests",
+            "parameters": { "retry_after": 0 },
+        })))
+        .mount(&server)
+        .await;
+
+    let bot = TelegramBot::new(config(&server).retry(2, Duration::ZERO)).unwrap();
+    let response = bot.request_raw("sendMessage", json!({ "chat_id": 1 })).await.unwrap();
+
+    assert!(!response.ok);
+    assert_eq!(response.error_code, Some(429));
+    assert_eq!(response.retry_after(), Some(0));
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn request_raw_fails_for_transport_errors_and_answers_that_are_not_envelopes() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/html")))
+        .respond_with(ResponseTemplate::new(502).set_body_string("<html>Bad Gateway</html>"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/bot{TOKEN}/noOk")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "result": true })))
+        .mount(&server)
+        .await;
+
+    let bot = bot(&server);
+
+    let error = bot.request_raw("html", json!({})).await.unwrap_err();
+    assert!(matches!(error, Error::Api(ref api) if api.code() == 502));
+
+    let error = bot.request_raw("noOk", json!({})).await.unwrap_err();
+    assert!(matches!(error, Error::Api(_)));
+
+    let offline = TelegramBot::new(
+        BotConfig::new(TOKEN)
+            .api_url("http://127.0.0.1:1/bot")
+            .retry(0, Duration::ZERO),
+    )
+    .unwrap();
+    let error = offline.request_raw("getMe", json!({})).await.unwrap_err();
+
+    assert!(matches!(error, Error::Http(_)));
+    assert!(!error.to_string().contains(TOKEN));
+}
+
+#[tokio::test]
+async fn request_raw_needs_a_token_and_strips_it_from_descriptions() {
+    let server = MockServer::start().await;
+
+    let error = TelegramBot::new(BotConfig::new("").api_url(format!("{}/bot", server.uri())))
+        .unwrap()
+        .request_raw("getMe", json!({}))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, Error::Channel(ChannelError::MissingToken)));
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "ok": false,
+            "error_code": 404,
+            "description": format!("Not Found: bot{TOKEN}"),
+        })))
+        .mount(&server)
+        .await;
+
+    let response = bot(&server).request_raw("getMe", json!({})).await.unwrap();
+
+    assert!(!response.description.unwrap().contains(TOKEN));
+}
+
+#[test]
+fn api_response_reads_and_writes_the_envelope() {
+    let response: ApiResponse = serde_json::from_value(json!({
+        "ok": false,
+        "error_code": 429,
+        "description": "Too Many Requests",
+        "parameters": { "retry_after": 3 },
+        "future_field": 1,
+    }))
+    .unwrap();
+
+    assert_eq!(response.extra["future_field"], 1);
+    assert_eq!(response.retry_after(), Some(3));
+
+    let error = response.into_result().unwrap_err();
+
+    assert!(matches!(error, Error::Api(ref api) if api.is_rate_limit() && api.retry_after() == Some(3)));
 }

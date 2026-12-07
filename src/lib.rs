@@ -18,6 +18,7 @@
 //!
 //! The bot token is never logged and is stripped from transport errors.
 
+mod api_response;
 mod bot;
 pub mod commands;
 mod content;
@@ -35,6 +36,7 @@ pub mod webhook;
 #[cfg(feature = "laravel")]
 pub mod integration;
 
+pub use api_response::ApiResponse;
 pub use bot::{BotConfig, BotInfo, DEFAULT_API_URL, FileInfo, TelegramBot};
 pub use commands::{Command, CommandBus, CommandContext, CommandError, CommandRegistry, HelpCommand};
 pub use content::TelegramContent;
